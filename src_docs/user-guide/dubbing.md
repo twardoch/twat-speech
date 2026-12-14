@@ -15,23 +15,23 @@ This design lets you:
 
 One planned segment, corresponding to a single SRT cue.
 
-| Field | Type | Description |
-|---|---|---|
-| `index` | `int` | Cue index |
-| `start` | `str` | Normalized start timestamp |
-| `end` | `str` | Normalized end timestamp |
-| `text` | `str` | Text to synthesize |
+| Field        | Type   | Description                                                         |
+| ------------ | ------ | ------------------------------------------------------------------- |
+| `index`      | `int`  | Cue index                                                           |
+| `start`      | `str`  | Normalized start timestamp                                          |
+| `end`        | `str`  | Normalized end timestamp                                            |
+| `text`       | `str`  | Text to synthesize                                                  |
 | `audio_path` | `Path` | Deterministic output path: `{audio_dir}/{index:04d}-{language}.wav` |
 
 ### `DubPlan`
 
 The complete plan for one dubbing job.
 
-| Field | Type | Description |
-|---|---|---|
-| `source_media` | `Path` | Source media file |
-| `language` | `str` | Target language code |
-| `segments` | `list[DubSegment]` | Ordered segment list |
+| Field          | Type               | Description          |
+| -------------- | ------------------ | -------------------- |
+| `source_media` | `Path`             | Source media file    |
+| `language`     | `str`              | Target language code |
+| `segments`     | `list[DubSegment]` | Ordered segment list |
 
 ## API
 
@@ -52,7 +52,7 @@ for seg in plan.segments:
     print(seg.index, seg.audio_path, repr(seg.text))
 ```
 
-### `create_dub_plan(...)` 
+### `create_dub_plan(...)`
 
 Low-level alias exposed from `twat_speech.dubbing`. Identical signature to `dub_plan`.
 

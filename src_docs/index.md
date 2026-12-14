@@ -4,13 +4,13 @@
 
 ## What it does
 
-| Area | Functions |
-|---|---|
-| **Subtitle repair** | `parse_srt`, `format_srt`, `repair_srt`, `repair_subtitles` |
-| **Transcript extraction** | `subtitle_transcript` |
-| **Transcription** | `transcribe` (delegates to `twat_genai`) |
-| **TTS synthesis** | `synthesize` (delegates to `twat_genai`) |
-| **Dubbing orchestration** | `dub_plan`, `create_dub_plan` |
+| Area                      | Functions                                                   |
+| ------------------------- | ----------------------------------------------------------- |
+| **Subtitle repair**       | `parse_srt`, `format_srt`, `repair_srt`, `repair_subtitles` |
+| **Transcript extraction** | `subtitle_transcript`                                       |
+| **Transcription**         | `transcribe` (delegates to `twat_genai`)                    |
+| **TTS synthesis**         | `synthesize` (delegates to `twat_genai`)                    |
+| **Dubbing orchestration** | `dub_plan`, `create_dub_plan`                               |
 
 ## Ecosystem boundaries
 

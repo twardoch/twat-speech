@@ -19,13 +19,13 @@ uv add twat-speech
 
 ## Optional extras
 
-| Extra | Installs | Use case |
-|---|---|---|
-| `audio` | `twat-audio[all]` | `transcribe(..., preprocess=True)` resampling |
-| `all` | `twat` + `twat-audio[all]` | Full local pipeline |
-| `docs` | mkdocs-material + mkdocstrings | Build this documentation |
-| `dev` | ruff, mypy, pre-commit | Development |
-| `test` | pytest, pytest-cov, pytest-xdist | Running tests |
+| Extra   | Installs                         | Use case                                      |
+| ------- | -------------------------------- | --------------------------------------------- |
+| `audio` | `twat-audio[all]`                | `transcribe(..., preprocess=True)` resampling |
+| `all`   | `twat` + `twat-audio[all]`       | Full local pipeline                           |
+| `docs`  | mkdocs-material + mkdocstrings   | Build this documentation                      |
+| `dev`   | ruff, mypy, pre-commit           | Development                                   |
+| `test`  | pytest, pytest-cov, pytest-xdist | Running tests                                 |
 
 Install an extra:
 

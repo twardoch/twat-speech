@@ -28,7 +28,7 @@ from twat_speech import (
 )
 ```
 
----
+______________________________________________________________________
 
 ## Data classes
 
@@ -65,7 +65,7 @@ class DubPlan:
     segments: list[DubSegment]
 ```
 
----
+______________________________________________________________________
 
 ## Subtitle functions
 
@@ -94,7 +94,7 @@ Public-API alias for `repair_srt`. Prefer this name in application code.
 
 Extract plain text from SRT, one cue per line, no timestamps.
 
----
+______________________________________________________________________
 
 ## Dubbing functions
 
@@ -117,7 +117,7 @@ audio path `{audio_dir}/{index:04d}-{language}.wav`. Pure data — no I/O.
 
 Thin wrapper over `create_dub_plan` exposed at the top-level API.
 
----
+______________________________________________________________________
 
 ## Provider adapters
 

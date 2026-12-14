@@ -4,14 +4,14 @@
 
 ## What gets normalized
 
-| Problem | Before | After |
-|---|---|---|
-| Windows line endings | `\r\n` | `\n` |
-| Short hour field | `0:00:01,200` | `00:00:01,200` |
+| Problem                   | Before         | After          |
+| ------------------------- | -------------- | -------------- |
+| Windows line endings      | `\r\n`         | `\n`           |
+| Short hour field          | `0:00:01,200`  | `00:00:01,200` |
 | Dot millisecond separator | `00:00:01.200` | `00:00:01,200` |
-| Short milliseconds | `00:00:01,2` | `00:00:01,200` |
-| Non-consecutive indices | `1, 3, 7` | `1, 2, 3` |
-| Trailing blank blocks | — | removed |
+| Short milliseconds        | `00:00:01,2`   | `00:00:01,200` |
+| Non-consecutive indices   | `1, 3, 7`      | `1, 2, 3`      |
+| Trailing blank blocks     | —              | removed        |
 
 ## API
 
@@ -28,7 +28,7 @@ normalize_timestamp("1:02:03,45")  # "01:02:03,450"
 
 Raises `ValueError` for strings that do not match the SRT timestamp format.
 
----
+______________________________________________________________________
 
 ### `parse_srt(text: str) -> list[SubtitleCue]`
 
@@ -44,14 +44,14 @@ for cue in cues:
 
 `SubtitleCue` fields:
 
-| Field | Type | Description |
-|---|---|---|
-| `index` | `int` | Original block index |
-| `start` | `str` | Normalized start timestamp |
-| `end` | `str` | Normalized end timestamp |
-| `text` | `str` | Subtitle text (may contain `\n`) |
+| Field   | Type  | Description                      |
+| ------- | ----- | -------------------------------- |
+| `index` | `int` | Original block index             |
+| `start` | `str` | Normalized start timestamp       |
+| `end`   | `str` | Normalized end timestamp         |
+| `text`  | `str` | Subtitle text (may contain `\n`) |
 
----
+______________________________________________________________________
 
 ### `format_srt(cues: list[SubtitleCue]) -> str`
 
@@ -64,13 +64,13 @@ cues = parse_srt(raw_srt)
 fixed_srt = format_srt(cues)
 ```
 
----
+______________________________________________________________________
 
 ### `repair_srt(text: str) -> str`
 
 Convenience wrapper: `format_srt(parse_srt(text))`.
 
----
+______________________________________________________________________
 
 ### `repair_subtitles(text: str) -> str`
 
@@ -82,7 +82,7 @@ from twat_speech import repair_subtitles
 fixed = repair_subtitles(open("captions.srt").read())
 ```
 
----
+______________________________________________________________________
 
 ### `subtitle_transcript(text: str) -> str`
 

@@ -59,6 +59,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restructured source code: moved `twat_speech.py` into proper package structure.
 - Updated `.gitignore` with comprehensive Python-specific ignores.
 
-[Unreleased]: https://github.com/twardoch/twat-speech/compare/v2.7.9...HEAD
-[v2.7.9]: https://github.com/twardoch/twat-speech/compare/v0.0.1...v2.7.9
+[unreleased]: https://github.com/twardoch/twat-speech/compare/v2.7.9...HEAD
 [v0.0.1]: https://github.com/twardoch/twat-speech/releases/tag/v0.0.1
+[v2.7.9]: https://github.com/twardoch/twat-speech/compare/v0.0.1...v2.7.9

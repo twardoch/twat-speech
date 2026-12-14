@@ -87,13 +87,13 @@ Dedicated entry points are also installed: `twat-speech`, `twat-speech-transcrib
 
 ## Subtitle repair details
 
-| Problem | Before | After |
-|---|---|---|
-| Windows line endings | `\r\n` | `\n` |
-| Short hour field | `0:00:01,200` | `00:00:01,200` |
-| Dot millisecond separator | `00:00:01.2` | `00:00:01,200` |
-| Short milliseconds | `00:00:01,2` | `00:00:01,200` |
-| Non-consecutive indices | `1, 3, 7` | `1, 2, 3` |
+| Problem                   | Before        | After          |
+| ------------------------- | ------------- | -------------- |
+| Windows line endings      | `\r\n`        | `\n`           |
+| Short hour field          | `0:00:01,200` | `00:00:01,200` |
+| Dot millisecond separator | `00:00:01.2`  | `00:00:01,200` |
+| Short milliseconds        | `00:00:01,2`  | `00:00:01,200` |
+| Non-consecutive indices   | `1, 3, 7`     | `1, 2, 3`      |
 
 ## Dubbing plan
 
