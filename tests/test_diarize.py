@@ -7,6 +7,7 @@ import errno
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
@@ -132,13 +133,13 @@ def test_diarize_when_resolved_names_collide_then_nothing_is_published(
     def write_results(results: Path) -> None:
         for path in paths:
             (results / path).parent.mkdir()
-            (results / path).write_text(path.name)
+            (results / path).write_text(path.name, encoding="utf-8")
 
     _successful_adapter(monkeypatch, write_results, staged)
     with pytest.raises(ValueError, match="same output"):
         audioflexy.diarize(tmp_path / "audio.wav", output, tool="other", overwrite=True)
     assert not list((output / "right").iterdir())
-    assert all((staged[0] / path).read_text() == path.name for path in paths)
+    assert all((staged[0] / path).read_text(encoding="utf-8") == path.name for path in paths)
 
 
 @pytest.mark.parametrize("late", [False, True])
@@ -369,7 +370,18 @@ def test_diarize_when_hardlinks_unsupported_then_copies_results(
     assert not staged[0].exists()
 
 
-@pytest.mark.parametrize("replaced", [False, True])
+@pytest.mark.parametrize(
+    "replaced",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="Windows does not let another program replace a file that is open"
+            ),
+        ),
+    ],
+)
 def test_diarize_when_copy_fails_then_only_own_partial_file_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replaced: bool
 ) -> None:
