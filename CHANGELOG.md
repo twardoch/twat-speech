@@ -9,14 +9,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.0.0]
+
+### Changed
+
+- `transcribe` and `synthesize` run vexy-audioflexy adapters through `twat_audio`, take a
+  `tool` argument and return a `CompletedProcess`. Existing outputs need `overwrite=True`.
+- `twat-audio` is a core dependency; the `audio` extra is gone. Python 3.12 or later.
+- `repair-srt` no longer overwrites an existing output without `--overwrite`.
 
 ### Added
 
-- MkDocs Material documentation site (`mkdocs.yml` + `src_docs/`) covering
-  installation, quick-start, CLI reference, subtitle repair, dubbing plans, and
-  full API reference.
-- `src_docs/` directory with pages: index, getting-started, user-guide, api, about.
+- `translate`, `diarize` and `restore` verbs; `speakup` extra.
+- MkDocs Material documentation site (`mkdocs.yml` + `src_docs/`).
+
+### Removed
+
+- `providers.py`, which called `twat_genai` functions that do not exist.
 
 ## [v2.7.9] - 2026-06-29
 

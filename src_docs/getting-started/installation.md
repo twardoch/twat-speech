@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Python 3.10 or later
+- Python 3.12 or later
 - `twat >= 1.8.1` (installed automatically)
 
 ## Install from PyPI
@@ -19,29 +19,23 @@ uv add twat-speech
 
 ## Optional extras
 
-| Extra   | Installs                         | Use case                                      |
-| ------- | -------------------------------- | --------------------------------------------- |
-| `audio` | `twat-audio[all]`                | `transcribe(..., preprocess=True)` resampling |
-| `all`   | `twat` + `twat-audio[all]`       | Full local pipeline                           |
-| `docs`  | mkdocs-material + mkdocstrings   | Build this documentation                      |
-| `dev`   | ruff, mypy, pre-commit           | Development                                   |
-| `test`  | pytest, pytest-cov, pytest-xdist | Running tests                                 |
-
-Install an extra:
+| Extra     | Installs                         | Use case                  |
+| --------- | -------------------------------- | ------------------------- |
+| `speakup` | `vexy-speakup` (macOS)           | `restore`                 |
+| `all`     | `twat` + `twat-audio[all]`       | Everything                |
+| `docs`    | mkdocs-material + mkdocstrings   | Build this documentation  |
+| `dev`     | ruff, mypy, pre-commit           | Development               |
+| `test`    | pytest, pytest-cov, pytest-xdist | Running tests             |
 
 ```bash
-pip install "twat-speech[audio]"
+pip install "twat-speech[speakup]"
 ```
 
-## Provider dependencies
+## Engines
 
-`twat_speech` calls `twat_genai` lazily for `transcribe()` and `synthesize()`. Install and configure `twat-genai` separately to use those functions:
-
-```bash
-pip install twat-genai
-```
-
-The subtitle and dubbing-plan functions (`repair_subtitles`, `dub_plan`, `parse_srt`, etc.) work without any provider dependency.
+The speech verbs run `vafx` (from `PATH`, else `uvx`) through `twat-audio`, which is installed
+automatically. Running an adapter may install its dependencies and download models.
+The subtitle and dubbing-plan functions need none of this.
 
 ## Verify installation
 

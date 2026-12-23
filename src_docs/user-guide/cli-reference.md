@@ -16,44 +16,45 @@ Print the installed package version.
 
 ```bash
 twat-speech version
-# 2.7.9
+# 3.0.0
 ```
 
 Dedicated entry point: `twat-speech-version`
 
 ______________________________________________________________________
 
-### `transcribe`
+### Audio verbs
 
-Transcribe an audio file to text via the configured `twat_genai` provider.
+`transcribe`, `translate`, `diarize` and `tts` run one
+[vexy-audioflexy](https://github.com/vexyart/vexy-audioflexy) adapter through `twat_audio`
+(`vafx` from `PATH`, else `uvx`). Running an adapter may install its dependencies and
+download models.
 
+| Verb | Default `--tool` | Default output |
+| --- | --- | --- |
+| `transcribe AUDIO` | `asr-whispercpp` | `AUDIO` with `.txt` (`--text-out`) |
+| `translate AUDIO` | `asr-whispercpp`, to English | `NAME.translation.txt` (`--text-out`) |
+| `tts TEXT [OUTPUT]` | `tts-kokoro-fp16-onnx` | `speech.wav` |
+| `diarize AUDIO [OUTDIR]` | `diarize-native` | `NAME-speakers/` |
+
+- Other flags go to the adapter, e.g. `--lang=pl`, `--package=medium`, `--voice=af_heart`.
+  See `vafx tools list` and `vafx tools run asr TOOL --help`.
+- `--preprocess` (transcribe) feeds the adapter a temporary 16 kHz copy.
+- An existing output is refused unless you pass `--overwrite`. For `diarize`, `--overwrite`
+  replaces the whole output directory, including files it did not make.
+- `restore INPUT [ARGS...]` passes everything to `vexy-speakup run` (macOS; install the
+  `speakup` extra).
+- The exit status is the child's (128 + N if a signal ended it).
+
+```bash
+twat-speech transcribe interview.wav --lang=pl
+twat-speech translate interview.wav --tool=asr-indexecho --target=es  # Mandarin source only
+twat-speech tts "Hello world" hello.wav
+twat-speech diarize interview.wav turns
+twat-speech restore interview.wav -o clean.wav
 ```
-twat-speech transcribe AUDIO_PATH [--preprocess]
-```
 
-| Argument       | Type   | Default  | Description                               |
-| -------------- | ------ | -------- | ----------------------------------------- |
-| `audio_path`   | `str`  | required | Path to the audio file                    |
-| `--preprocess` | `bool` | `False`  | Resample to 16 kHz via `twat_audio` first |
-
-Dedicated entry point: `twat-speech-transcribe`
-
-______________________________________________________________________
-
-### `tts`
-
-Synthesize text to speech via the configured `twat_genai` provider.
-
-```
-twat-speech tts TEXT [OUTPUT_PATH]
-```
-
-| Argument      | Type  | Default  | Description                                           |
-| ------------- | ----- | -------- | ----------------------------------------------------- |
-| `text`        | `str` | required | Text to synthesize                                    |
-| `output_path` | `str` | `None`   | Save audio to this path; omit to use provider default |
-
-Dedicated entry point: `twat-speech-tts`
+Each verb also has an entry point: `twat-speech-transcribe`, `-translate`, `-tts`, `-diarize`, `-restore`.
 
 ______________________________________________________________________
 
@@ -62,7 +63,7 @@ ______________________________________________________________________
 Read an SRT file, normalize timestamps and block indices, write repaired output.
 
 ```
-twat-speech repair-srt INPUT_PATH [OUTPUT_PATH]
+twat-speech repair-srt INPUT_PATH [OUTPUT_PATH] [--overwrite]
 ```
 
 | Argument      | Type  | Default  | Description                                      |

@@ -40,29 +40,18 @@ for seg in plan.segments:
 
 The plan is a pure data structure — no audio is generated, no network calls are made. Pass the segments to your synthesis loop.
 
-## Transcribe audio (requires twat_genai)
+## Speech verbs
 
 ```python
-from twat_speech import transcribe
+from twat_speech import diarize, synthesize, transcribe
 
-result = transcribe("speech.wav")
-print(result["text"])
+transcribe("speech.wav")                    # writes speech.txt
+synthesize("Hello world", "hello.wav")
+diarize("speech.wav", "turns")
 ```
 
-Add `preprocess=True` to resample to 16 kHz via `twat_audio` before sending to the provider:
-
-```python
-result = transcribe("speech.wav", preprocess=True)
-```
-
-## Synthesize speech (requires twat_genai)
-
-```python
-from twat_speech import synthesize
-
-out_path = synthesize("Hello world", "hello.wav")
-print(out_path)
-```
+Each call returns a `subprocess.CompletedProcess`. See the
+[CLI reference](../user-guide/cli-reference.md) for adapters and flags.
 
 ## CLI
 

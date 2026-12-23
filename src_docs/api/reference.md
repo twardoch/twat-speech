@@ -20,9 +20,12 @@ from twat_speech import (
     # dubbing
     create_dub_plan,
     dub_plan,
-    # provider adapters
+    # audio verbs
     transcribe,
+    translate,
     synthesize,
+    diarize,
+    restore,
     # version
     __version__,
 )
@@ -119,35 +122,18 @@ Thin wrapper over `create_dub_plan` exposed at the top-level API.
 
 ______________________________________________________________________
 
-## Provider adapters
-
-These call into `twat_genai` at runtime. `ImportError` / `NotImplementedError` are
-raised if `twat_genai` is not installed or the requested function is not yet exposed
-by the installed version.
-
-### `transcribe(audio_path, *, preprocess=False, **kwargs) -> Any`
+## Audio verbs
 
 ```python
-def transcribe(
-    audio_path: str | Path,
-    *,
-    preprocess: bool = False,
-    **kwargs: Any,
-) -> Any: ...
+transcribe(audio_path, *, tool="asr-whispercpp", text_out=None, preprocess=False, overwrite=False, **options)
+translate(audio_path, *, tool="asr-whispercpp", text_out=None, overwrite=False, **options)
+synthesize(text, output_path=None, *, tool="tts-kokoro-fp16-onnx", overwrite=False, **options)
+diarize(audio_path, output_dir=None, *, tool="diarize-native", overwrite=False, **options)
+restore(input_path, *args)
 ```
 
-Transcribe `audio_path` via `twat_genai.transcribe_audio`.
-If `preprocess=True`, resample to 16 kHz via `twat_audio` before transcription
-(requires `twat-audio` installed).
-
-### `synthesize(text, output_path=None, **kwargs) -> Any`
-
-```python
-def synthesize(
-    text: str,
-    output_path: str | Path | None = None,
-    **kwargs: Any,
-) -> Any: ...
-```
-
-Synthesize `text` to speech via `twat_genai.synthesize_speech`.
+Each returns a `subprocess.CompletedProcess`; a non-zero exit is in `.returncode`, not raised.
+`options` become `--name=value` flags for the adapter. They raise `FileExistsError` when the
+output exists and `overwrite` is false, and `ValueError` for the options `force`, `output` or
+`text_out`, or an output equal to the input. `restore` forwards `args` to `vexy-speakup run`,
+which decides its own output and overwrite behaviour.
