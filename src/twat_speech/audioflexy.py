@@ -9,11 +9,13 @@ the `twat-speech` CLI and the package API. A non-zero exit is returned in
 
 from __future__ import annotations
 
+import errno
+import os
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from fire.parser import DefaultParseValue  # type: ignore[import-untyped]
@@ -28,7 +30,10 @@ RESERVED = frozenset({"force", "output", "text_out", "f", "o"})
 def _literal(value: str | Path) -> str:
     """Keep the adapter's Fire parser from changing speech or a checked path."""
     raw = str(value)
-    return raw if DefaultParseValue(raw) == raw else repr(raw)
+    try:
+        return raw if DefaultParseValue(raw) == raw else repr(raw)
+    except TypeError:  # Fire evaluates "{{}}" as a set containing an unhashable dict.
+        return repr(raw)
 
 
 def transcribe(
@@ -44,8 +49,8 @@ def transcribe(
 
     `preprocess` feeds the adapter a temporary 16 kHz copy made by twat_audio.
     """
-    audio = Path(audio_path)
-    output = Path(text_out) if text_out else audio.with_suffix(".txt")
+    audio = Path(audio_path).resolve()
+    output = (Path(text_out) if text_out else audio.with_suffix(".txt")).resolve()
     flags = _flags(options, output, audio, overwrite=overwrite)
     with _input(audio, preprocess=preprocess) as source:
         return _run(["asr", tool, "transcribe", _literal(source), f"--text_out={_literal(output)}", *flags])
@@ -64,8 +69,8 @@ def translate(
     The default adapter translates to English with Whisper. For another adapter
     pass its own options, e.g. `tool="asr-indexecho", target="es"`.
     """
-    audio = Path(audio_path)
-    output = Path(text_out) if text_out else audio.with_name(f"{audio.stem}.translation.txt")
+    audio = Path(audio_path).resolve()
+    output = (Path(text_out) if text_out else audio.with_name(f"{audio.stem}.translation.txt")).resolve()
     flags = _flags(options, output, audio, overwrite=overwrite)
     if tool == ASR_TOOL:
         if "translate" in options:
@@ -84,7 +89,7 @@ def synthesize(
     **options: object,
 ) -> subprocess.CompletedProcess[str]:
     """Speak `text` into `output_path` (default: `speech.wav`) with a TTS adapter."""
-    output = Path(output_path or "speech.wav")
+    output = Path(output_path or "speech.wav").resolve()
     flags = _flags(options, output, None, overwrite=overwrite)
     return _run(["tts", tool, "say", f"--text={_literal(text)}", f"--output={_literal(output)}", *flags])
 
@@ -103,13 +108,15 @@ def diarize(
     files are then moved into `output_dir`. Nothing else there is removed, and
     `overwrite=True` replaces only files with the same names.
     """
-    audio = Path(audio_path)
+    audio = Path(audio_path).resolve()
     output = Path(output_dir) if output_dir else audio.with_name(f"{audio.stem}-speakers")
+    # Keep the final component visible so _check_target can reject a symlink.
+    output = output.resolve() if output.name == ".." else output.parent.resolve() / output.name
     names = ("report.json", "native.json", "engine.log") if tool == DIARIZE_TOOL else ("report.json",)
     for name in names:
         _check_target(output, Path(name), audio, overwrite=overwrite)
     flags = _options(options, {"audio", "a"})
-    parent = output.resolve().parent
+    parent = output.parent
     parent.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix=".twat-speech-", dir=parent))
     results = folder / "results"
@@ -118,11 +125,18 @@ def diarize(
         done = _run(["asr", tool, "run", _literal(audio), str(results), *flags])
         if done.returncode == 0:
             try:
-                _move(results, output, audio, overwrite=overwrite)
-            except (OSError, ValueError) as exc:
+                published = _move(results, output, audio, overwrite=overwrite)
+            except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as exc:
                 keep = True
-                msg = f"{exc}. Remaining results: {results}"
-                raise type(exc)(msg) from exc
+                recovery = f"Remaining results: {results}"
+                if isinstance(exc, OSError) and len(exc.args) == 2:
+                    exc.strerror = f"{exc.strerror}. {recovery}"
+                else:
+                    exc.args = (f"{exc}. {recovery}",)
+                raise
+            if not published:
+                msg = "The diarization adapter succeeded but wrote no files"
+                raise RuntimeError(msg)
         return done
     finally:
         if not keep:
@@ -133,7 +147,7 @@ def restore(input_path: str | Path, *args: str) -> subprocess.CompletedProcess[s
     """Run `vexy-speakup run INPUT_PATH [ARGS...]` through twat_audio (macOS)."""
     from twat_audio.vexy import run_speakup  # noqa: PLC0415
 
-    return run_speakup([str(input_path), *args])
+    return run_speakup([str(Path(input_path).resolve()), *args])
 
 
 def _check_target(output: Path, relative: Path, audio: Path, *, overwrite: bool) -> None:
@@ -165,15 +179,12 @@ def _staged_files(folder: Path) -> Iterator[Path]:
             raise ValueError(msg)
 
 
-def _move(results: Path, output: Path, audio: Path, *, overwrite: bool) -> None:
-    """Validate all staged entries and targets before publishing the first file."""
+def _move(results: Path, output: Path, audio: Path, *, overwrite: bool) -> bool:
+    """Validate all targets before publication. Return False for empty results."""
     if results.is_symlink():
         msg = f"Staging directory is a symlink: {results}"
         raise ValueError(msg)
     paths = [source.relative_to(results) for source in _staged_files(results)] if results.is_dir() else []
-    if not paths:
-        msg = "The diarization adapter succeeded but wrote no files"
-        raise RuntimeError(msg)
     for relative in paths:
         if audio.exists() and (results / relative).samefile(audio):
             msg = f"Staged file aliases the input: {relative}"
@@ -185,16 +196,33 @@ def _move(results: Path, output: Path, audio: Path, *, overwrite: bool) -> None:
         if overwrite:
             source.replace(target)
         else:
-            # Linking creates the destination exclusively, even after a preflight race.
-            target.hardlink_to(source)
+            try:
+                target.hardlink_to(source)
+            except OSError as exc:
+                if exc.errno not in (errno.EOPNOTSUPP, errno.EPERM, errno.ENOTSUP):
+                    raise
+                _copy_exclusive(source, target)
             source.unlink()
+    return bool(paths)
+
+
+def _copy_exclusive(source: Path, target: Path) -> None:
+    """On filesystems without hard links, remove only our own incomplete copy."""
+    created = None
+    try:
+        with source.open("rb") as reader, target.open("xb") as writer:
+            created = os.fstat(writer.fileno())
+            shutil.copyfileobj(reader, writer)
+    except BaseException:
+        with suppress(OSError):
+            if created is not None and os.path.samestat(created, target.lstat()):
+                target.unlink()
+        raise
 
 
 def _check_output(output: Path, source: Path | None, *, overwrite: bool) -> None:
     """Refuse input aliases even when the caller allows replacing other files."""
-    if source and (
-        output.resolve() == source.resolve() or (output.exists() and source.exists() and output.samefile(source))
-    ):
+    if source and (output == source or (output.exists() and source.exists() and output.samefile(source))):
         msg = f"Output would replace the input: {output}"
         raise ValueError(msg)
     if not overwrite and (output.exists() or output.is_symlink()):

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -84,3 +85,22 @@ def test_audio_verb_help_exits_zero(command: str) -> None:
     """Each audio verb has local help."""
     result = _run(command, "--help")
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("verb", "args", "expected"),
+    [
+        ("repair-srt", ["fresh/../in.srt", "fresh/../out.srt"], "out.srt"),
+        ("subtitle-transcript", ["fresh/../in.srt"], "Hi"),
+        ("dub", ["movie.mp4", "fresh/../in.srt", "--audio-dir=fresh/../dub"], "dub/0001-en.wav"),
+    ],
+)
+def test_subtitle_cli_when_parent_is_missing_then_resolves_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verb: str, args: list[str], expected: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("in.srt").write_text("1\n0:00:01.2 --> 0:00:02.3\nHi\n")
+    result = _run(verb, *args)
+    assert result.returncode == 0, result.stderr
+    assert (expected if verb == "subtitle-transcript" else str(Path.cwd() / expected)) in result.stdout
+    assert not Path("fresh").exists()

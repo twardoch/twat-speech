@@ -28,6 +28,49 @@ def _main(monkeypatch: pytest.MonkeyPatch, *args: str) -> object:
     return raised.value.code
 
 
+@pytest.mark.parametrize("verb", cli.COMMANDS)
+@pytest.mark.parametrize("position", [0, 1, 2], ids=["first", "middle", "last"])
+def test_dedicated_help_never_calls_command(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], verb: str, position: int
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail(f"{verb} ran during help")
+
+    suffix = verb.replace("-", "_")
+    monkeypatch.setattr(cli, f"_{suffix}", forbidden)
+    args = ["input", "output"]
+    args.insert(position, "--help")
+    name = f"twat-speech-{verb}"
+    monkeypatch.setattr(sys, "argv", [name, *args])
+    with pytest.raises(SystemExit) as raised:
+        getattr(cli, f"cmd_{suffix}")()
+    assert raised.value.code == 0
+    captured = capsys.readouterr()
+    assert f"SYNOPSIS\n    {name}" in captured.out + captured.err
+
+
+@pytest.mark.parametrize("dedicated", [True, False])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--help", "in.srt", "existing.srt", "--overwrite"],
+        ["in.srt", "existing.srt", "--overwrite", "--", "--help"],
+    ],
+)
+def test_repair_help_preserves_existing_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, dedicated: bool, args: list[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("in.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nnew\n")
+    Path("existing.srt").write_text("keep")
+    command = ["twat-speech-repair-srt"] if dedicated else ["twat-speech", "repair-srt"]
+    monkeypatch.setattr(sys, "argv", [*command, *args])
+    with pytest.raises(SystemExit) as raised:
+        (cli.cmd_repair_srt if dedicated else cli.main)()
+    assert raised.value.code == 0
+    assert Path("existing.srt").read_text() == "keep"
+
+
 @pytest.mark.parametrize(
     ("verb", "function", "args"),
     [
@@ -195,13 +238,51 @@ def test_cli_when_fire_accepts_aliases_then_wrapper_blocks_them(calls: Calls, mo
 def test_synthesize_when_output_looks_quoted_then_fire_uses_checked_path(calls: Calls) -> None:
     audioflexy.synthesize("hi", "'file.wav'")
     ((_, args, _),) = calls()
-    assert fire.Fire(_say, command=args[5:]) == ("hi", "'file.wav'", False)
+    assert fire.Fire(_say, command=args[5:]) == ("hi", str(Path.cwd() / "'file.wav'"), False)
 
 
-@pytest.mark.parametrize("text", ["1,2", "123", "true", "True", '"quoted"', 'don\'t say "yes"', "hello # world"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1,2",
+        "123",
+        "true",
+        "True",
+        '"quoted"',
+        'don\'t say "yes"',
+        "hello # world",
+        "{{}}",
+        "{[1]}",
+        "[1,2]",
+        "None",
+        "1e5",
+    ],
+)
 def test_cli_when_speaking_then_adapter_fire_receives_literal_text(
     calls: Calls, monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
     assert _main(monkeypatch, "tts", text) == 0
     ((_, args, _),) = calls()
-    assert fire.Fire(_say, command=args[5:]) == (text, "speech.wav", False)
+    assert fire.Fire(_say, command=args[5:]) == (text, str(Path.cwd() / "speech.wav"), False)
+
+
+@pytest.mark.parametrize("dedicated", [True, False])
+@pytest.mark.parametrize("options", [[], ["--voice", "af_heart"], ["--overwrite", "false"]])
+def test_tts_after_separator_speaks_leading_dash(
+    calls: Calls, monkeypatch: pytest.MonkeyPatch, dedicated: bool, options: list[str]
+) -> None:
+    command = ["twat-speech-tts"] if dedicated else ["twat-speech", "tts"]
+    monkeypatch.setattr(sys, "argv", [*command, *options, "--", "-hello"])
+    with pytest.raises(SystemExit) as raised:
+        (cli.cmd_tts if dedicated else cli.main)()
+    assert raised.value.code == 0
+    ((_, args, _),) = calls()
+    assert fire.Fire(_say, command=args[5:7]) == ("-hello", str(Path.cwd() / "speech.wav"), False)
+    assert args[7:] == (["--voice=af_heart"] if "--voice" in options else [])
+
+
+def test_tts_when_text_precedes_fire_flags_then_text_stays_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Mock(return_value=subprocess.CompletedProcess([], 0))
+    monkeypatch.setattr(audioflexy, "synthesize", fake)
+    assert _main(monkeypatch, "tts", "hello", "--", "--verbose") == 0
+    assert fake.call_args.args == ("hello", None)

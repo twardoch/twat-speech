@@ -3,9 +3,14 @@
 
 from __future__ import annotations
 
+import errno
+import os
+import shutil
 import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import BinaryIO
+from unittest.mock import Mock
 
 import fire  # type: ignore[import-untyped]
 import pytest
@@ -39,7 +44,7 @@ def _forbid_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(audioflexy, "_run", run)
 
 
-@pytest.mark.parametrize("kind", ["root", "destination"])
+@pytest.mark.parametrize("kind", ["root", "root-dotdot", "destination"])
 def test_diarize_when_destination_contains_symlink_then_refused_before_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
@@ -48,8 +53,10 @@ def test_diarize_when_destination_contains_symlink_then_refused_before_run(
     output = tmp_path / "turns"
     actual = tmp_path / "actual"
     actual.mkdir()
-    if kind == "root":
+    if kind.startswith("root"):
         output.symlink_to(actual, target_is_directory=True)
+    if kind == "root-dotdot":
+        output = tmp_path / "fresh/../turns"
     if kind == "destination":
         output.mkdir()
         (output / "report.json").symlink_to(tmp_path / "missing.json")
@@ -169,8 +176,9 @@ def test_diarize_when_staging_scan_fails_then_no_results_are_lost(
     assert not output.exists()
 
 
+@pytest.mark.parametrize("code", [errno.EIO, None])
 def test_diarize_when_second_overwrite_move_fails_then_remaining_results_are_retained(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int | None
 ) -> None:
     audio = tmp_path / "audio.wav"
     audio.write_bytes(b"audio")
@@ -190,7 +198,7 @@ def test_diarize_when_second_overwrite_move_fails_then_remaining_results_are_ret
     def fail_second(source: Path, target: Path) -> Path:
         if source.name == "b.json":
             message = "injected second-move failure"
-            raise OSError(message)
+            raise OSError(code, message, str(source), None, str(target))
         return replace(source, target)
 
     monkeypatch.setattr(Path, "replace", fail_second)
@@ -198,14 +206,18 @@ def test_diarize_when_second_overwrite_move_fails_then_remaining_results_are_ret
     with pytest.raises(OSError) as caught:
         audioflexy.diarize(audio, output, overwrite=True)
 
-    assert str(staged[0].resolve()) in str(caught.value)
+    assert f"Remaining results: {staged[0]}" in str(caught.value)
+    assert caught.value.errno == code
+    assert caught.value.filename == str(staged[0] / "b.json")
+    assert caught.value.filename2 == str(output / "b.json")
     assert (output / "a.json").read_text() == "new-a"
     assert (output / "b.json").read_text() == "old-b"
     assert (staged[0] / "b.json").read_text() == "new-b"
 
 
+@pytest.mark.parametrize("fallback", [False, True])
 def test_diarize_without_overwrite_when_target_appears_during_publish_then_not_replaced(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fallback: bool
 ) -> None:
     audio = tmp_path / "audio.wav"
     audio.write_bytes(b"audio")
@@ -220,6 +232,8 @@ def test_diarize_without_overwrite_when_target_appears_during_publish_then_not_r
 
     def collide(target: Path, source: Path) -> None:
         target.write_text("racer")
+        if fallback:
+            raise OSError(errno.EPERM, os.strerror(errno.EPERM))
         hardlink_to(target, source)
 
     monkeypatch.setattr(Path, "hardlink_to", collide)
@@ -230,6 +244,69 @@ def test_diarize_without_overwrite_when_target_appears_during_publish_then_not_r
     assert str(staged[0].resolve()) in str(caught.value)
     assert (output / "turn.json").read_text() == "racer"
     assert (staged[0] / "turn.json").read_text() == "new"
+
+
+def _write_report(results: Path) -> None:
+    (results / "report.json").write_bytes(b"new")
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError])
+def test_diarize_when_copy_interrupted_then_staged_results_remain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[BaseException]
+) -> None:
+    staged: list[Path] = []
+    _successful_adapter(monkeypatch, _write_report, staged)
+    monkeypatch.setattr(os, "link", Mock(side_effect=OSError(errno.EPERM, os.strerror(errno.EPERM))))
+    monkeypatch.setattr(shutil, "copyfileobj", Mock(side_effect=error))
+    with pytest.raises(error) as caught:
+        audioflexy.diarize(tmp_path / "audio.wav", tmp_path / "turns")
+    assert (staged[0] / "report.json").read_bytes() == b"new"
+    assert str(staged[0]) in str(caught.value)
+    assert not (tmp_path / "turns/report.json").exists()
+
+
+@pytest.mark.parametrize("code", sorted({errno.EOPNOTSUPP, errno.EPERM, errno.ENOTSUP}))
+def test_diarize_when_hardlinks_unsupported_then_copies_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    output = tmp_path / "turns"
+    staged: list[Path] = []
+    _successful_adapter(monkeypatch, _write_report, staged)
+    monkeypatch.setattr(os, "link", Mock(side_effect=OSError(code, os.strerror(code))))
+
+    assert audioflexy.diarize(tmp_path / "audio.wav", output).returncode == 0
+    assert (output / "report.json").read_bytes() == b"new"
+    assert not staged[0].exists()
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_diarize_when_copy_fails_then_only_own_partial_file_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replaced: bool
+) -> None:
+    output = tmp_path / "turns"
+    target = output / "report.json"
+    staged: list[Path] = []
+    _successful_adapter(monkeypatch, _write_report, staged)
+    monkeypatch.setattr(os, "link", Mock(side_effect=OSError(errno.EPERM, os.strerror(errno.EPERM))))
+
+    def fail(source: BinaryIO, destination: BinaryIO) -> None:
+        destination.write(source.read(1))
+        if replaced:
+            target.unlink()
+            target.write_bytes(b"racer")
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(target))
+
+    monkeypatch.setattr(shutil, "copyfileobj", fail)
+    with pytest.raises(OSError) as caught:
+        audioflexy.diarize(tmp_path / "audio.wav", output)
+
+    assert caught.value.errno == errno.ENOSPC and caught.value.filename == str(target)
+    assert str(staged[0]) in str(caught.value)
+    assert (staged[0] / "report.json").read_bytes() == b"new"
+    if replaced:
+        assert target.read_bytes() == b"racer"
+    else:
+        assert not target.exists()
 
 
 def test_diarize_output_when_hard_linked_to_input_then_refused_even_with_overwrite(

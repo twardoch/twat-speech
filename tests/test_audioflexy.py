@@ -37,29 +37,29 @@ def _wav(path: Path) -> Path:
 @pytest.mark.parametrize(
     ("run", "expected"),
     [
-        (lambda: transcribe("a.wav"), "asr asr-whispercpp transcribe a.wav --text_out=a.txt"),
+        (lambda: transcribe("a.wav"), "asr asr-whispercpp transcribe {cwd}/a.wav --text_out={cwd}/a.txt"),
         (
-            lambda: transcribe("a.wav", tool="asr-funasr", text_out="o.txt", lang="pl"),
-            "asr asr-funasr transcribe a.wav --text_out=o.txt --lang=pl",
+            lambda: transcribe("fresh/../a.wav", tool="asr-funasr", text_out="fresh/../o.txt", lang="pl"),
+            "asr asr-funasr transcribe {cwd}/a.wav --text_out={cwd}/o.txt --lang=pl",
         ),
         (
             lambda: translate("a.wav"),
-            "asr asr-whispercpp transcribe a.wav --text_out=a.translation.txt --translate=True",
+            "asr asr-whispercpp transcribe {cwd}/a.wav --text_out={cwd}/a.translation.txt --translate=True",
         ),
         (
-            lambda: translate("a.wav", tool="asr-indexecho", target="es"),
-            "asr asr-indexecho transcribe a.wav --text_out=a.translation.txt --target=es",
+            lambda: translate("fresh/../a.wav", tool="asr-indexecho", target="es"),
+            "asr asr-indexecho transcribe {cwd}/a.wav --text_out={cwd}/a.translation.txt --target=es",
         ),
-        (lambda: synthesize("-hi"), "tts tts-kokoro-fp16-onnx say --text=-hi --output=speech.wav"),
+        (lambda: synthesize("-hi"), "tts tts-kokoro-fp16-onnx say --text=-hi --output={cwd}/speech.wav"),
         (
-            lambda: synthesize("hi", "o.wav", tool="tts-reverb-mlx", voice="angry_male"),
-            "tts tts-reverb-mlx say --text=hi --output=o.wav --voice=angry_male",
+            lambda: synthesize("hi", "fresh/../o.wav", tool="tts-reverb-mlx", voice="angry_male"),
+            "tts tts-reverb-mlx say --text=hi --output={cwd}/o.wav --voice=angry_male",
         ),
     ],
 )
 def test_verb_when_called_then_exact_argv(calls: Calls, run: Run, expected: str) -> None:
     assert run().returncode == 0
-    assert argv(calls) == ["tools", "run", *expected.split()]
+    assert argv(calls) == ["tools", "run", *(arg.format(cwd=Path.cwd()) for arg in expected.split())]
 
 
 @pytest.mark.parametrize(
@@ -99,7 +99,10 @@ def test_verb_when_output_exists_then_refused_unless_overwrite(calls: Calls, run
     ("run", "expected"),
     [
         (lambda: diarize("a.wav"), ("diarize-native", "a-speakers", [])),
-        (lambda: diarize("a.wav", "turns", tool="diarize-mlx", package="x"), ("diarize-mlx", "turns", ["--package=x"])),
+        (
+            lambda: diarize("fresh/../a.wav", "fresh/../turns", tool="diarize-mlx", package="x"),
+            ("diarize-mlx", "turns", ["--package=x"]),
+        ),
     ],
 )
 def test_diarize_when_called_then_temporary_destination_beside_output(
@@ -108,8 +111,9 @@ def test_diarize_when_called_then_temporary_destination_beside_output(
     tool, output, flags = expected
     assert run().returncode == 0
     args = argv(calls)
-    assert args[:6] == ["tools", "run", "asr", tool, "run", "a.wav"]
+    assert args[:6] == ["tools", "run", "asr", tool, "run", str(Path.cwd() / "a.wav")]
     assert args[7:] == flags
+    assert not Path("fresh").exists()
     destination = Path(args[6])
     assert destination.parent.parent == tmp_path.resolve() and not destination.parent.exists()
     assert sorted(p.name for p in Path(output).iterdir()) == ["engine.log", "native.json", "report.json"]
@@ -226,23 +230,27 @@ def test_transcribe_when_child_fails_then_copy_removed(calls: Calls, monkeypatch
 
 
 @pytest.mark.parametrize("verb", [transcribe, translate])
-def test_transcript_when_output_hardlinks_input_then_refused(calls: Calls, verb: Run) -> None:
+@pytest.mark.parametrize("output", ["out.txt", "fresh/../out.txt"])
+def test_transcript_when_output_hardlinks_input_then_refused(calls: Calls, verb: Run, output: str) -> None:
     source = _wav(Path("a.wav"))
     original = source.read_bytes()
     Path("out.txt").hardlink_to(source)
     with pytest.raises(ValueError, match="input"):
-        verb(source, text_out="out.txt", overwrite=True)
+        verb(source, text_out=output, overwrite=True)
     assert calls() == [] and source.read_bytes() == original
 
 
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
-        (("transcribe", "a.wav", "--lang=en"), "asr asr-whispercpp transcribe a.wav --text_out=a.txt --lang=en"),
-        (("translate", "a.wav", "--tool=asr-x"), "asr asr-x transcribe a.wav --text_out=a.translation.txt"),
+        (
+            ("transcribe", "a.wav", "--lang=en"),
+            "asr asr-whispercpp transcribe {cwd}/a.wav --text_out={cwd}/a.txt --lang=en",
+        ),
+        (("translate", "a.wav", "--tool=asr-x"), "asr asr-x transcribe {cwd}/a.wav --text_out={cwd}/a.translation.txt"),
         (
             ("tts", "123", "o.wav", "--speed=1.5"),
-            "tts tts-kokoro-fp16-onnx say --text='123' --output=o.wav --speed=1.5",
+            "tts tts-kokoro-fp16-onnx say --text='123' --output={cwd}/o.wav --speed=1.5",
         ),
     ],
 )
@@ -251,15 +259,15 @@ def test_cli_when_child_fails_then_exit_status_and_argv(
 ) -> None:
     monkeypatch.setenv("FAKE_EXIT", "5")
     assert _cli(*args).returncode == 5
-    assert argv(calls) == ["tools", "run", *expected.split()]
+    assert argv(calls) == ["tools", "run", *(arg.format(cwd=Path.cwd()) for arg in expected.split())]
 
 
 def test_cli_restore_when_given_flags_then_forwarded_untouched(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_EXIT", "3")
-    flags = ["--target_lufs=-16", "--suffix", "1,2", "-o", "out.wav", "--help"]
-    assert _cli("restore", "in.wav", *flags).returncode == 3
+    flags = ["--target_lufs=-16", "--suffix", "1,2", "-o", "out.wav"]
+    assert _cli("restore", "fresh/../in.wav", *flags).returncode == 3
     ((name, args, _),) = calls()
-    assert (name, args) == ("vexy-speakup", ["run", "in.wav", *flags])
+    assert (name, args) == ("vexy-speakup", ["run", str(Path.cwd() / "in.wav"), *flags])
 
 
 @pytest.mark.parametrize(

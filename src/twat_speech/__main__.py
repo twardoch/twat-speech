@@ -143,20 +143,21 @@ def _repair_srt(input_path: str, output_path: str | None = None, *, overwrite: b
     from twat_speech.audioflexy import _check_output  # noqa: PLC0415
     from twat_speech.twat_speech import repair_subtitles  # noqa: PLC0415
 
-    source = Path(input_path)
+    source = Path(input_path).resolve()
+    output = Path(output_path).resolve() if output_path else None
     repaired = repair_subtitles(source.read_text(encoding="utf-8"))
-    if not output_path:
+    if output is None:
         return repaired
-    output = Path(output_path)
     try:
         _check_output(output, source, overwrite=overwrite)
         with output.open("w" if overwrite else "x", encoding="utf-8") as stream:
             stream.write(repaired)
     except (FileExistsError, ValueError) as exc:
         sys.exit(str(exc))
-    return output_path
+    return str(output)
 
 
+@_parse(media=str, srt=str, audio_dir=str)
 def _dub(
     media: str,
     srt: str,
@@ -166,7 +167,10 @@ def _dub(
     """Create a dubbing plan from media and SRT file."""
     from twat_speech.twat_speech import dub_plan  # noqa: PLC0415
 
-    plan = dub_plan(media, Path(srt).read_text(encoding="utf-8"), language=language, audio_dir=audio_dir)
+    source = Path(media).resolve()
+    subtitles = Path(srt).resolve()
+    output = Path(audio_dir).resolve()
+    plan = dub_plan(source, subtitles.read_text(encoding="utf-8"), language=language, audio_dir=output)
     return [
         {
             "index": seg.index,
@@ -179,11 +183,12 @@ def _dub(
     ]
 
 
+@_parse(input_path=str)
 def _subtitle_transcript(input_path: str) -> object:
     """Extract plain transcript text from an SRT file."""
     from twat_speech.twat_speech import subtitle_transcript  # noqa: PLC0415
 
-    return subtitle_transcript(Path(input_path).read_text(encoding="utf-8"))
+    return subtitle_transcript(Path(input_path).resolve().read_text(encoding="utf-8"))
 
 
 COMMANDS: dict[str, object] = {
@@ -199,16 +204,23 @@ COMMANDS: dict[str, object] = {
 }
 
 
-def _wants_forwarding(args: list[str]) -> bool:
-    """True unless `args` is empty or asks for local help."""
-    return bool(args) and args[0] not in ("--help", "-h")
-
-
 def _fire(component: object, name: str) -> None:
-    """Run Fire; a command that takes adapter flags would otherwise read --help as one."""
+    """Handle help before Fire can run a command or forward adapter arguments."""
     args = sys.argv[1:]
-    if "--" not in args and {"--help", "-h"} & set(args):
-        args = [*(a for a in args if a not in ("--help", "-h")), "--", "--help"]
+    verb = args[:1] if component is COMMANDS and args and args[0] in COMMANDS else []
+    if "--help" in args or "-h" in args:
+        args = [*verb, "--", "--help"]
+    elif component is _restore or verb == ["restore"]:
+        if forwarded := args[len(verb) :]:
+            return _restore(*forwarded)
+    elif (component is _tts or verb == ["tts"]) and "--" in args:
+        # Fire reserves the separator for its own flags, so bind the text explicitly.
+        index = args.index("--")
+        keywords, _, positional = fire.core._ParseKeywordArgs(
+            args[len(verb) : index], fire.inspectutils.GetFullArgSpec(_tts)
+        )
+        if index + 1 < len(args) and not positional and "text" not in keywords:
+            args[index : index + 2] = [f"--text={args[index + 1]}"]
     try:
         fire.Fire(component, command=args, name=name)
     except ValueError as exc:
@@ -217,16 +229,12 @@ def _fire(component: object, name: str) -> None:
 
 def main() -> None:
     """Fire CLI dispatcher for twat-speech."""
-    argv = sys.argv[1:]
-    # Forwarded before Fire sees it, so that Fire cannot consume or retype child options.
-    if argv[:1] == ["restore"] and _wants_forwarding(argv[1:]):
-        _restore(*argv[1:])
     _fire(COMMANDS, "twat-speech")
 
 
 def cmd_version() -> None:
     """Print the installed twat-speech version."""
-    fire.Fire(_version, name="twat-speech-version")
+    _fire(_version, "twat-speech-version")
 
 
 def cmd_transcribe() -> None:
@@ -251,10 +259,7 @@ def cmd_diarize() -> None:
 
 def cmd_restore() -> None:
     """Restore speech with vexy-speakup."""
-    args = sys.argv[1:]
-    if _wants_forwarding(args):
-        _restore(*args)
-    fire.Fire(_restore, command=args, name="twat-speech-restore")
+    _fire(_restore, "twat-speech-restore")
 
 
 def cmd_repair_srt() -> None:
@@ -264,12 +269,12 @@ def cmd_repair_srt() -> None:
 
 def cmd_dub() -> None:
     """Create a dubbing plan from media and SRT file."""
-    fire.Fire(_dub, name="twat-speech-dub")
+    _fire(_dub, "twat-speech-dub")
 
 
 def cmd_subtitle_transcript() -> None:
     """Extract plain transcript text from an SRT file."""
-    fire.Fire(_subtitle_transcript, name="twat-speech-subtitle-transcript")
+    _fire(_subtitle_transcript, "twat-speech-subtitle-transcript")
 
 
 if __name__ == "__main__":

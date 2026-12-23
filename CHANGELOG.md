@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Resolve speech and subtitle paths before checking or forwarding them, including
+  paths such as `fresh/../out.txt` where `fresh` does not exist.
+- Show help without running the command, even when file arguments and `--overwrite`
+  are present. Preserve literal TTS text such as `{{}}` and leading dashes after `--`.
+- Publish diarization files by exclusive copy when hard links are unsupported.
+  Publication errors retain the OS error number, filenames and staging location.
 - Parse `--overwrite` and `--preprocess` as strict, case-insensitive booleans. Reject
   forwarded adapter options that could override wrapper arguments, including Fire shortcuts.
 - Keep speech text and file paths literal through Fire. Refuse input aliases, including
