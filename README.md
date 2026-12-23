@@ -107,7 +107,9 @@ Default names follow the audio path you type. If `work/interview.wav` links to
   `--overwrite` and `--preprocess` accept `true` or `false` in any case.
   Even with overwrite enabled, an output cannot be another name for the input.
 - `diarize` follows symlinks in the output directory you choose. Each result
-  must resolve to a distinct file inside that directory. If publication stops,
+  must resolve to a distinct file inside that directory. On every system,
+  `diarize` rejects the entire batch before publishing any file if two resolved
+  paths match after Unicode NFC normalization and case folding. If publication stops,
   the CLI prints the absolute path to the remaining results on stderr. Files
   already moved stay in place. Pressing Ctrl+C during publication exits with
   status 130.

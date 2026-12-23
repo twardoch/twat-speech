@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject diarization results before publication if their resolved paths match
+  after NFC normalization and case folding, even when the files do not yet exist.
 - Derive transcript, translation and speaker output names from the supplied
   audio path so symlinked inputs keep their own names and directories.
 - Follow symlinks in the chosen diarization directory. Before starting the

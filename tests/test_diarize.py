@@ -119,6 +119,28 @@ def test_diarize_when_results_resolve_to_same_file_then_refused_before_moving(
     assert len(calls()) == runs
 
 
+@pytest.mark.parametrize(("left", "right"), [("A", "a"), ("é", "e\u0301"), ("ß", "ss")])
+def test_diarize_when_resolved_names_collide_then_nothing_is_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left: str, right: str
+) -> None:
+    output = tmp_path / "turns"
+    (output / "right").mkdir(parents=True)
+    (output / "left").symlink_to("right", target_is_directory=True)
+    paths = [Path("left") / f"{left}.json", Path("right") / f"{right}.json"]
+    staged: list[Path] = []
+
+    def write_results(results: Path) -> None:
+        for path in paths:
+            (results / path).parent.mkdir()
+            (results / path).write_text(path.name)
+
+    _successful_adapter(monkeypatch, write_results, staged)
+    with pytest.raises(ValueError, match="same output"):
+        audioflexy.diarize(tmp_path / "audio.wav", output, tool="other", overwrite=True)
+    assert not list((output / "right").iterdir())
+    assert all((staged[0] / path).read_text() == path.name for path in paths)
+
+
 @pytest.mark.parametrize("late", [False, True])
 def test_diarize_when_destination_symlink_appears_then_outside_file_survives(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool

@@ -13,8 +13,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from fire.parser import DefaultParseValue  # type: ignore[import-untyped]
@@ -175,18 +176,17 @@ def _check_target(output: Path, relative: Path, audio: Path, *, overwrite: bool)
 
 def _check_targets(output: Path, paths: Iterable[Path], audio: Path, *, overwrite: bool) -> None:
     """Require every result name to have a distinct valid destination."""
-    targets: set[Path | tuple[int, int]] = set()
+    targets: set[str | tuple[int, int]] = set()
     for relative in paths:
         target = _check_target(output, relative, audio, overwrite=overwrite)
-        try:
+        keys: set[str | tuple[int, int]] = {unicodedata.normalize("NFC", str(target)).casefold()}
+        with suppress(FileNotFoundError):
             info = target.stat()
-            key: Path | tuple[int, int] = (info.st_dev, info.st_ino)
-        except FileNotFoundError:
-            key = target
-        if key in targets:
+            keys.add((info.st_dev, info.st_ino))
+        if targets & keys:
             msg = f"Results resolve to the same output file: {target}"
             raise ValueError(msg)
-        targets.add(key)
+        targets.update(keys)
 
 
 def _staged_files(folder: Path) -> Iterator[Path]:
