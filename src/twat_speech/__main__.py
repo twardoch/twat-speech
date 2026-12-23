@@ -3,7 +3,22 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import NoReturn
+
 import fire
+
+
+def _exit_with(run: Callable[[], subprocess.CompletedProcess[str]]) -> NoReturn:
+    """Exit with the child's status; a signal becomes 128 + its number."""
+    try:
+        code = run().returncode
+    except (OSError, RuntimeError, ValueError) as exc:
+        sys.exit(str(exc))
+    sys.exit(128 - code if code < 0 else code)
 
 
 def _version() -> str:
@@ -13,32 +28,108 @@ def _version() -> str:
     return __version__
 
 
-def _transcribe(audio_path: str, *, preprocess: bool = False) -> object:
-    """Transcribe an audio file to text."""
-    from twat_speech.twat_speech import transcribe  # noqa: PLC0415
+def _transcribe(
+    audio_path: str,
+    *,
+    tool: str | None = None,
+    text_out: str | None = None,
+    preprocess: bool = False,
+    overwrite: bool = False,
+    **options: object,
+) -> None:
+    """Transcribe an audio file to a text file; extra flags go to the adapter."""
+    from twat_speech import audioflexy  # noqa: PLC0415
 
-    return transcribe(audio_path, preprocess=preprocess)
+    _exit_with(
+        lambda: audioflexy.transcribe(
+            str(audio_path),
+            tool=tool or audioflexy.ASR_TOOL,
+            text_out=text_out,
+            preprocess=preprocess,
+            overwrite=overwrite,
+            **options,
+        )
+    )
 
 
-def _tts(text: str, output_path: str | None = None) -> object:
-    """Synthesize text to speech (TTS)."""
-    from twat_speech.twat_speech import synthesize  # noqa: PLC0415
+def _translate(
+    audio_path: str,
+    *,
+    tool: str | None = None,
+    text_out: str | None = None,
+    overwrite: bool = False,
+    **options: object,
+) -> None:
+    """Translate speech to a text file (English by default); extra flags go to the adapter."""
+    from twat_speech import audioflexy  # noqa: PLC0415
 
-    return synthesize(text, output_path=output_path)
+    _exit_with(
+        lambda: audioflexy.translate(
+            str(audio_path),
+            tool=tool or audioflexy.ASR_TOOL,
+            text_out=text_out,
+            overwrite=overwrite,
+            **options,
+        )
+    )
 
 
-def _repair_srt(input_path: str, output_path: str | None = None) -> object:
+def _tts(
+    text: str,
+    output_path: str | None = None,
+    *,
+    tool: str | None = None,
+    overwrite: bool = False,
+    **options: object,
+) -> None:
+    """Synthesize text to speech (TTS); extra flags go to the adapter."""
+    from twat_speech import audioflexy  # noqa: PLC0415
+
+    _exit_with(
+        lambda: audioflexy.synthesize(
+            str(text), output_path, tool=tool or audioflexy.TTS_TOOL, overwrite=overwrite, **options
+        )
+    )
+
+
+def _diarize(
+    audio_path: str,
+    output_dir: str | None = None,
+    *,
+    tool: str | None = None,
+    overwrite: bool = False,
+    **options: object,
+) -> None:
+    """Find who speaks when; --overwrite replaces the whole output directory."""
+    from twat_speech import audioflexy  # noqa: PLC0415
+
+    _exit_with(
+        lambda: audioflexy.diarize(
+            str(audio_path), output_dir, tool=tool or audioflexy.DIARIZE_TOOL, overwrite=overwrite, **options
+        )
+    )
+
+
+def _restore(input_path: str, *args: str) -> None:
+    """Restore speech with `vexy-speakup run INPUT_PATH [ARGS...]` (macOS)."""
+    from twat_speech import audioflexy  # noqa: PLC0415
+
+    _exit_with(lambda: audioflexy.restore(input_path, *args))
+
+
+def _repair_srt(input_path: str, output_path: str | None = None, *, overwrite: bool = False) -> object:
     """Repair and normalize an SRT subtitle file."""
-    from pathlib import Path  # noqa: PLC0415
-
     from twat_speech.twat_speech import repair_subtitles  # noqa: PLC0415
 
-    text = Path(input_path).read_text()
-    repaired = repair_subtitles(text)
-    if output_path:
-        Path(output_path).write_text(repaired)
-        return output_path
-    return repaired
+    repaired = repair_subtitles(Path(input_path).read_text(encoding="utf-8"))
+    if not output_path:
+        return repaired
+    try:
+        with Path(output_path).open("w" if overwrite else "x", encoding="utf-8") as stream:
+            stream.write(repaired)
+    except FileExistsError:
+        sys.exit(f"Output exists: {output_path} (pass --overwrite to replace it)")
+    return output_path
 
 
 def _dub(
@@ -48,11 +139,9 @@ def _dub(
     audio_dir: str = "dub-audio",
 ) -> object:
     """Create a dubbing plan from media and SRT file."""
-    from pathlib import Path  # noqa: PLC0415
-
     from twat_speech.twat_speech import dub_plan  # noqa: PLC0415
 
-    plan = dub_plan(media, Path(srt).read_text(), language=language, audio_dir=audio_dir)
+    plan = dub_plan(media, Path(srt).read_text(encoding="utf-8"), language=language, audio_dir=audio_dir)
     return [
         {
             "index": seg.index,
@@ -67,26 +156,44 @@ def _dub(
 
 def _subtitle_transcript(input_path: str) -> object:
     """Extract plain transcript text from an SRT file."""
-    from pathlib import Path  # noqa: PLC0415
-
     from twat_speech.twat_speech import subtitle_transcript  # noqa: PLC0415
 
-    return subtitle_transcript(Path(input_path).read_text())
+    return subtitle_transcript(Path(input_path).read_text(encoding="utf-8"))
 
 
 COMMANDS: dict[str, object] = {
     "version": _version,
     "transcribe": _transcribe,
+    "translate": _translate,
     "tts": _tts,
+    "diarize": _diarize,
+    "restore": _restore,
     "repair-srt": _repair_srt,
     "dub": _dub,
     "subtitle-transcript": _subtitle_transcript,
 }
 
 
+def _wants_forwarding(args: list[str]) -> bool:
+    """True unless `args` is empty or asks for local help."""
+    return bool(args) and args[0] not in ("--help", "-h")
+
+
+def _fire(component: object, name: str) -> None:
+    """Run Fire; a command that takes adapter flags would otherwise read --help as one."""
+    args = sys.argv[1:]
+    if "--" not in args and {"--help", "-h"} & set(args):
+        args = [*(a for a in args if a not in ("--help", "-h")), "--", "--help"]
+    fire.Fire(component, command=args, name=name)
+
+
 def main() -> None:
     """Fire CLI dispatcher for twat-speech."""
-    fire.Fire(COMMANDS, name="twat-speech")
+    argv = sys.argv[1:]
+    # Forwarded before Fire sees it, so that Fire cannot consume or retype child options.
+    if argv[:1] == ["restore"] and _wants_forwarding(argv[1:]):
+        _restore(*argv[1:])
+    _fire(COMMANDS, "twat-speech")
 
 
 def cmd_version() -> None:
@@ -95,13 +202,31 @@ def cmd_version() -> None:
 
 
 def cmd_transcribe() -> None:
-    """Transcribe an audio file to text."""
-    fire.Fire(_transcribe, name="twat-speech-transcribe")
+    """Transcribe an audio file to a text file."""
+    _fire(_transcribe, "twat-speech-transcribe")
+
+
+def cmd_translate() -> None:
+    """Translate speech to a text file."""
+    _fire(_translate, "twat-speech-translate")
 
 
 def cmd_tts() -> None:
     """Synthesize text to speech (TTS)."""
-    fire.Fire(_tts, name="twat-speech-tts")
+    _fire(_tts, "twat-speech-tts")
+
+
+def cmd_diarize() -> None:
+    """Find who speaks when."""
+    _fire(_diarize, "twat-speech-diarize")
+
+
+def cmd_restore() -> None:
+    """Restore speech with vexy-speakup."""
+    args = sys.argv[1:]
+    if _wants_forwarding(args):
+        _restore(*args)
+    fire.Fire(_restore, command=args, name="twat-speech-restore")
 
 
 def cmd_repair_srt() -> None:

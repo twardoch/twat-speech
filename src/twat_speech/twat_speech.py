@@ -3,31 +3,11 @@
 
 from __future__ import annotations
 
-from importlib import import_module
 from pathlib import Path
-from typing import Any
 
+from twat_speech.audioflexy import diarize, restore, synthesize, transcribe, translate
 from twat_speech.dubbing import DubPlan, create_dub_plan
-from twat_speech.providers import synthesize as synthesize_speech
-from twat_speech.providers import transcribe as transcribe_audio
 from twat_speech.subtitles import SubtitleCue, format_srt, parse_srt, repair_srt
-
-
-def transcribe(audio_path: str | Path, *, preprocess: bool = False, **kwargs: Any) -> Any:
-    """Transcribe an audio file, optionally using twat_audio preprocessing first."""
-    source: str | Path = audio_path
-    if preprocess:
-        twat_audio = import_module("twat_audio")
-        path = Path(audio_path)
-        prepared = path.with_name(f"{path.stem}-speech-16k.wav")
-        twat_audio.resample_audio(twat_audio.AudioProcessConfig(path, prepared, target_samplerate=16000.0))
-        source = prepared
-    return transcribe_audio(source, **kwargs)
-
-
-def synthesize(text: str, output_path: str | Path | None = None, **kwargs: Any) -> Any:
-    """Synthesize text to speech through the configured twat_genai backend."""
-    return synthesize_speech(text, output_path=output_path, **kwargs)
 
 
 def repair_subtitles(text: str) -> str:
@@ -50,11 +30,14 @@ def dub_plan(
 __all__ = [
     "DubPlan",
     "SubtitleCue",
+    "diarize",
     "dub_plan",
     "format_srt",
     "parse_srt",
     "repair_subtitles",
+    "restore",
     "subtitle_transcript",
     "synthesize",
     "transcribe",
+    "translate",
 ]

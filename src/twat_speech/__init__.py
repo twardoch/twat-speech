@@ -2,12 +2,20 @@
 # this_file: src/twat_speech/__init__.py
 
 from __future__ import annotations
-from .__version__ import __version__
 
-
+from twat_speech.__version__ import __version__
 from twat_speech.dubbing import DubPlan, DubSegment, create_dub_plan
 from twat_speech.subtitles import SubtitleCue, format_srt, normalize_timestamp, parse_srt, repair_srt
-from twat_speech.twat_speech import dub_plan, repair_subtitles, subtitle_transcript, synthesize, transcribe
+from twat_speech.twat_speech import (
+    diarize,
+    dub_plan,
+    repair_subtitles,
+    restore,
+    subtitle_transcript,
+    synthesize,
+    transcribe,
+    translate,
+)
 
 
 def main() -> None:
@@ -23,6 +31,7 @@ __all__ = [
     "SubtitleCue",
     "__version__",
     "create_dub_plan",
+    "diarize",
     "dub_plan",
     "format_srt",
     "main",
@@ -30,7 +39,9 @@ __all__ = [
     "parse_srt",
     "repair_srt",
     "repair_subtitles",
+    "restore",
     "subtitle_transcript",
     "synthesize",
     "transcribe",
+    "translate",
 ]

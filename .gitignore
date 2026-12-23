@@ -316,3 +316,12 @@ _private
 VERSION.txt
 dist/
 site/
+
+# Agent debris
+.specstory/
+.cursor*
+.sisyphus/
+.omc/
+CLEANUP.txt
+REPO_CONTENT.txt
+llms.txt

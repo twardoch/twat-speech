@@ -6,6 +6,8 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import pytest
+
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -74,4 +76,11 @@ def test_dub_help_exits_zero() -> None:
 def test_subtitle_transcript_help_exits_zero() -> None:
     """twat_speech subtitle-transcript --help exits 0."""
     result = _run("subtitle-transcript", "--help")
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("command", ["translate", "diarize", "restore"])
+def test_audio_verb_help_exits_zero(command: str) -> None:
+    """Each audio verb has local help."""
+    result = _run(command, "--help")
     assert result.returncode == 0, result.stderr

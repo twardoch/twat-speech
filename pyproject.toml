@@ -25,14 +25,12 @@ name = "twat-speech"
 dynamic = ["version"] # Version is determined dynamically from VCS
 description = "Speech, subtitle, TTS, and dubbing helpers for the twat plugin ecosystem"
 readme = "README.md"
-requires-python = ">=3.10" # Minimum Python version required
+requires-python = ">=3.12" # Minimum Python version required
 license = "MIT"
 keywords = ["speech", "subtitles", "tts", "transcription", "twat-plugin"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Programming Language :: Python",
-  "Programming Language :: Python :: 3.10",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: Implementation :: CPython",
   "Programming Language :: Python :: Implementation :: PyPy",
@@ -43,6 +41,7 @@ classifiers = [
 dependencies = [
   "twat>=1.8.1", # Main twat package
   "fire>=0.6.0",
+  "twat-audio>=2.7.7",
 ]
 
 # Project Authors
@@ -67,6 +66,9 @@ twat-speech = "twat_speech.__main__:main"
 twat-speech-version = "twat_speech.__main__:cmd_version"
 twat-speech-transcribe = "twat_speech.__main__:cmd_transcribe"
 twat-speech-tts = "twat_speech.__main__:cmd_tts"
+twat-speech-restore = "twat_speech.__main__:cmd_restore"
+twat-speech-diarize = "twat_speech.__main__:cmd_diarize"
+twat-speech-translate = "twat_speech.__main__:cmd_translate"
 twat-speech-repair-srt = "twat_speech.__main__:cmd_repair_srt"
 twat-speech-dub = "twat_speech.__main__:cmd_dub"
 twat-speech-subtitle-transcript = "twat_speech.__main__:cmd_subtitle_transcript"
@@ -104,7 +106,7 @@ lint = ["ruff check src/twat_speech tests", "ruff format src/twat_speech tests"]
 
 # Python version matrix for testing
 [[tool.hatch.envs.all.matrix]]
-python = ["3.10", "3.11", "3.12"]
+python = ["3.12", "3.13"]
 
 # Linting environment configuration
 [tool.hatch.envs.lint]
@@ -123,7 +125,7 @@ fmt = ["ruff format {args:.}", "ruff check --fix {args:.}"]
 all = ["style", "typing"]
 # Ruff (linter) configuration
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 line-length = 120
 
 # Ruff lint rules configuration
@@ -187,7 +189,7 @@ ignore = [
 "tests/*" = ["S101"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
@@ -239,7 +241,7 @@ docs = [
 ]
 all = ["twat>=1.8.1", "twat-audio[all]>=2.7.7"]
 # Test environment configuration
-audio = ["twat-audio[all]>=2.7.7"]
+speakup = ["twat-audio[speakup]>=2.7.7"]
 [tool.hatch.envs.test]
 dependencies = [".[test]"]
 
