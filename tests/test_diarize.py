@@ -272,6 +272,7 @@ def test_diarize_when_second_overwrite_move_fails_then_remaining_results_are_ret
     output.mkdir()
     (output / "a.json").write_text("old-a")
     (output / "a.json").chmod(0o600)
+    mode = (output / "a.json").stat().st_mode & 0o777  # Windows keeps only read-only
     (output / "b.json").write_text("old-b")
     staged: list[Path] = []
 
@@ -298,7 +299,7 @@ def test_diarize_when_second_overwrite_move_fails_then_remaining_results_are_ret
     assert str(output / "b.json") in (caught.value.filename, caught.value.filename2)
     assert sorted(output.iterdir()) == [output / "a.json", output / "b.json"]
     assert (output / "a.json").read_text() == "new-a"
-    assert (output / "a.json").stat().st_mode & 0o777 == 0o600
+    assert (output / "a.json").stat().st_mode & 0o777 == mode
     assert not (staged[0] / "a.json").exists()
     assert (output / "b.json").read_text() == "old-b"
     assert (staged[0] / "b.json").read_text() == "new-b"

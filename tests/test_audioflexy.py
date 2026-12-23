@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import wave
@@ -59,7 +60,11 @@ def _wav(path: Path) -> Path:
 )
 def test_verb_when_called_then_exact_argv(calls: Calls, run: Run, expected: str) -> None:
     assert run().returncode == 0
-    assert argv(calls) == ["tools", "run", *(arg.format(cwd=Path.cwd()) for arg in expected.split())]
+    assert argv(calls) == [
+        "tools",
+        "run",
+        *(arg.format(cwd=Path.cwd()).replace("/", os.sep) for arg in expected.split()),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -292,7 +297,11 @@ def test_cli_when_child_fails_then_exit_status_and_argv(
 ) -> None:
     monkeypatch.setenv("FAKE_EXIT", "5")
     assert _cli(*args).returncode == 5
-    assert argv(calls) == ["tools", "run", *(arg.format(cwd=Path.cwd()) for arg in expected.split())]
+    assert argv(calls) == [
+        "tools",
+        "run",
+        *(arg.format(cwd=Path.cwd()).replace("/", os.sep) for arg in expected.split()),
+    ]
 
 
 def test_cli_restore_when_given_flags_then_forwarded_untouched(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:

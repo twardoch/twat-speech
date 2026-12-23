@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -18,7 +19,9 @@ type Run = Callable[..., subprocess.CompletedProcess[str]]
 
 
 # A shell wrapper, because a shebang cannot hold an interpreter path with spaces.
+# Windows cannot launch it, so it gets a batch file that `shutil.which` finds through PATHEXT.
 WRAPPER = '#!/bin/sh\nexec "{python}" "{fake}" {name} "$@"\n'
+BATCH = '@"{python}" "{fake}" {name} %*\n@exit /b %ERRORLEVEL%\n'
 FAKE = """import json, os, shutil, sys
 from pathlib import Path
 name, args = sys.argv[1], sys.argv[2:]
@@ -44,8 +47,9 @@ def calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Calls:
     fake = tmp_path / "fake.py"
     fake.write_text(FAKE)
     for name in ("vafx", "vexy-speakup"):
-        script = bin_dir / name
-        script.write_text(WRAPPER.format(python=sys.executable, fake=fake, name=name))
+        script = bin_dir / (f"{name}.cmd" if os.name == "nt" else name)
+        wrapper = BATCH if os.name == "nt" else WRAPPER
+        script.write_text(wrapper.format(python=sys.executable, fake=fake, name=name))
         script.chmod(0o755)
     log = tmp_path / "calls.jsonl"
     monkeypatch.setenv("PATH", str(bin_dir))
