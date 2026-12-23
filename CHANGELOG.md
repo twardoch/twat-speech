@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- All entry points use the twat 3 launcher. Unknown or repeated options and
+  invalid booleans exit with status 2 before dispatch. Use full option names
+  instead of one-letter shortcuts. The launcher handles `--verbose` for tracebacks.
+  Audio verbs still forward extra long options to adapters.
+- Arguments after `--` are literal. Put Speakup flags after it, as in
+  `twat-speech restore interview.wav -- -o clean.wav`. Request help before `--`.
+- Speech output checks now use the host helpers. Subtitle repair and individual
+  diarization results are staged before publication.
 - `transcribe` and `synthesize` run vexy-audioflexy adapters through `twat_audio`, take a
   `tool` argument and return a `CompletedProcess`. Existing outputs need `overwrite=True`.
 - `twat-audio` is a core dependency; the `audio` extra is gone. Python 3.12 or later.
@@ -20,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `dub` prints the documented JSON array with audio paths as strings.
 - Resolve speech and subtitle paths before checking or forwarding them, including
   paths such as `fresh/../out.txt` where `fresh` does not exist.
 - Show help without running the command, even when file arguments and `--overwrite`

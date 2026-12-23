@@ -66,8 +66,9 @@ def test_diarize_when_destination_contains_symlink_then_refused_before_run(
         audioflexy.diarize(audio, output, overwrite=True)
 
 
-def test_diarize_when_staged_target_uses_destination_symlink_then_nothing_is_published(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("late", [False, True])
+def test_diarize_when_destination_symlink_appears_then_outside_file_survives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool
 ) -> None:
     audio = tmp_path / "audio.wav"
     audio.write_bytes(b"audio")
@@ -77,7 +78,17 @@ def test_diarize_when_staged_target_uses_destination_symlink_then_nothing_is_pub
     outside.mkdir()
     sentinel = outside / "report.json"
     sentinel.write_text("outside")
-    (output / "nested").symlink_to(outside, target_is_directory=True)
+    nested = output / "nested"
+    replace = os.replace
+
+    def redirect_next(source: Path, target: Path) -> None:
+        replace(source, target)
+        nested.symlink_to(outside, target_is_directory=True)
+
+    if late:
+        monkeypatch.setattr(os, "replace", redirect_next)
+    else:
+        nested.symlink_to(outside, target_is_directory=True)
     staged: list[Path] = []
 
     def write_results(results: Path) -> None:
@@ -91,10 +102,10 @@ def test_diarize_when_staged_target_uses_destination_symlink_then_nothing_is_pub
         audioflexy.diarize(audio, output, overwrite=True)
 
     assert str(staged[0].resolve()) in str(caught.value)
-    assert (staged[0] / "first.json").read_text() == "first"
+    assert ((output if late else staged[0]) / "first.json").read_text() == "first"
     assert (staged[0] / "nested" / "report.json").read_text() == "new"
     assert sentinel.read_text() == "outside"
-    assert not (output / "first.json").exists()
+    assert (output / "first.json").exists() is late
 
 
 @pytest.mark.parametrize("kind", ["file", "directory"])
@@ -185,6 +196,7 @@ def test_diarize_when_second_overwrite_move_fails_then_remaining_results_are_ret
     output = tmp_path / "turns"
     output.mkdir()
     (output / "a.json").write_text("old-a")
+    (output / "a.json").chmod(0o600)
     (output / "b.json").write_text("old-b")
     staged: list[Path] = []
 
@@ -193,24 +205,26 @@ def test_diarize_when_second_overwrite_move_fails_then_remaining_results_are_ret
         (results / "b.json").write_text("new-b")
 
     _successful_adapter(monkeypatch, write_results, staged)
-    replace = Path.replace
+    replace = os.replace
 
-    def fail_second(source: Path, target: Path) -> Path:
-        if source.name == "b.json":
+    def fail_second(source: Path, target: Path) -> None:
+        if target.name == "b.json":
             message = "injected second-move failure"
             raise OSError(code, message, str(source), None, str(target))
-        return replace(source, target)
+        replace(source, target)
 
-    monkeypatch.setattr(Path, "replace", fail_second)
+    monkeypatch.setattr(os, "replace", fail_second)
 
     with pytest.raises(OSError) as caught:
         audioflexy.diarize(audio, output, overwrite=True)
 
     assert f"Remaining results: {staged[0]}" in str(caught.value)
     assert caught.value.errno == code
-    assert caught.value.filename == str(staged[0] / "b.json")
-    assert caught.value.filename2 == str(output / "b.json")
+    assert str(output / "b.json") in (caught.value.filename, caught.value.filename2)
+    assert sorted(output.iterdir()) == [output / "a.json", output / "b.json"]
     assert (output / "a.json").read_text() == "new-a"
+    assert (output / "a.json").stat().st_mode & 0o777 == 0o600
+    assert not (staged[0] / "a.json").exists()
     assert (output / "b.json").read_text() == "old-b"
     assert (staged[0] / "b.json").read_text() == "new-b"
 
@@ -228,15 +242,15 @@ def test_diarize_without_overwrite_when_target_appears_during_publish_then_not_r
         (results / "turn.json").write_text("new")
 
     _successful_adapter(monkeypatch, write_results, staged)
-    hardlink_to = Path.hardlink_to
+    link = os.link
 
-    def collide(target: Path, source: Path) -> None:
+    def collide(source: Path, target: Path) -> None:
         target.write_text("racer")
         if fallback:
             raise OSError(errno.EPERM, os.strerror(errno.EPERM))
-        hardlink_to(target, source)
+        link(source, target)
 
-    monkeypatch.setattr(Path, "hardlink_to", collide)
+    monkeypatch.setattr(os, "link", collide)
 
     with pytest.raises(FileExistsError) as caught:
         audioflexy.diarize(audio, output)
@@ -289,7 +303,11 @@ def test_diarize_when_copy_fails_then_only_own_partial_file_removed(
     _successful_adapter(monkeypatch, _write_report, staged)
     monkeypatch.setattr(os, "link", Mock(side_effect=OSError(errno.EPERM, os.strerror(errno.EPERM))))
 
+    copy = shutil.copyfileobj
+
     def fail(source: BinaryIO, destination: BinaryIO) -> None:
+        if Path(destination.name) != target:
+            return copy(source, destination)
         destination.write(source.read(1))
         if replaced:
             target.unlink()

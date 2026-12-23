@@ -75,6 +75,10 @@ python -m twat_speech dub movie.mp4 captions.srt --language de --audio-dir dub-a
 python -m twat_speech version
 ```
 
+Use full option names such as `--overwrite=false`. The launcher rejects one-letter
+shortcuts and repeated options before running a command. Use `-h` or `--help` for
+help. Everything after `--` is literal, including text that starts with a dash.
+
 Dedicated entry points are also installed: `twat-speech`, `twat-speech-transcribe`, `twat-speech-tts`, `twat-speech-translate`, `twat-speech-diarize`, `twat-speech-restore`, `twat-speech-repair-srt`, `twat-speech-dub`, `twat-speech-subtitle-transcript`, `twat-speech-version`.
 
 ## Audio verbs
@@ -91,7 +95,8 @@ download models.
 | `tts TEXT [OUTPUT]` | `tts-kokoro-fp16-onnx` | `speech.wav` |
 | `diarize AUDIO [OUTDIR]` | `diarize-native` | `NAME-speakers/` |
 
-- Other flags go to the adapter, e.g. `--lang=pl`, `--package=medium`, `--voice=af_heart`.
+- Use `--verbose` for launcher tracebacks. Extra long options such as `--lang=pl`,
+  `--package=medium` and `--voice=af_heart` go to the adapter.
   See `vafx tools list` and `vafx tools run asr TOOL --help`.
 - `--preprocess` (transcribe) feeds the adapter a temporary 16 kHz copy.
 - These four verbs refuse existing outputs unless you pass `--overwrite`. Both
@@ -100,7 +105,7 @@ download models.
 - `diarize` replaces only matching result files. It refuses symlinks in result paths.
   If publication stops, the error gives the absolute path to the remaining results.
   Files already moved stay in place.
-- `restore INPUT [ARGS...]` forwards arguments to `vexy-speakup run` on macOS
+- `restore INPUT -- ARGS...` forwards arguments to `vexy-speakup run` on macOS
   (install the `speakup` extra). Use Speakup's `--force` to replace an existing
   output. The wrapper's `--overwrite` option does not apply to `restore`.
 - The exit status is the child's (128 + N if a signal ended it).
@@ -110,7 +115,7 @@ twat-speech transcribe interview.wav --lang=pl
 twat-speech translate interview.wav --tool=asr-indexecho --target=es  # Mandarin source only
 twat-speech tts "Hello world" hello.wav
 twat-speech diarize interview.wav turns
-twat-speech restore interview.wav -o clean.wav
+twat-speech restore interview.wav -- -o clean.wav  # -o belongs to Speakup
 ```
 
 `repair-srt INPUT OUTPUT` also refuses an existing `OUTPUT` without `--overwrite`.

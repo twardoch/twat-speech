@@ -39,8 +39,8 @@ classifiers = [
 # -------------------
 # External packages required for the project to function
 dependencies = [
-  "twat>=1.8.1", # Main twat package
-  "fire>=0.6.0",
+  "twat>=3.0.0",
+  "fire>=0.6.0", # Preserve literal arguments for the audio adapters' Fire parser
   "twat-audio>=2.7.7",
 ]
 
@@ -239,7 +239,7 @@ docs = [
   "mkdocs-material>=9.5.0",
   "mkdocstrings[python]>=0.27.0",
 ]
-all = ["twat>=1.8.1", "twat-audio[all]>=2.7.7"]
+all = ["twat-audio[all]>=2.7.7"]
 # Test environment configuration
 speakup = ["twat-audio[speakup]>=2.7.7"]
 [tool.hatch.envs.test]

@@ -9,16 +9,16 @@ the `twat-speech` CLI and the package API. A non-zero exit is returned in
 
 from __future__ import annotations
 
-import errno
-import os
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path
 
 from fire.parser import DefaultParseValue  # type: ignore[import-untyped]
+
+from twat.common.files import atomic_output, check_output
 
 ASR_TOOL = "asr-whispercpp"
 TTS_TOOL = "tts-kokoro-fp16-onnx"
@@ -50,8 +50,8 @@ def transcribe(
     `preprocess` feeds the adapter a temporary 16 kHz copy made by twat_audio.
     """
     audio = Path(audio_path).resolve()
-    output = (Path(text_out) if text_out else audio.with_suffix(".txt")).resolve()
-    flags = _flags(options, output, audio, overwrite=overwrite)
+    output = Path(text_out) if text_out else audio.with_suffix(".txt")
+    output, flags = _flags(options, output, audio, overwrite=overwrite)
     with _input(audio, preprocess=preprocess) as source:
         return _run(["asr", tool, "transcribe", _literal(source), f"--text_out={_literal(output)}", *flags])
 
@@ -70,8 +70,8 @@ def translate(
     pass its own options, e.g. `tool="asr-indexecho", target="es"`.
     """
     audio = Path(audio_path).resolve()
-    output = (Path(text_out) if text_out else audio.with_name(f"{audio.stem}.translation.txt")).resolve()
-    flags = _flags(options, output, audio, overwrite=overwrite)
+    output = Path(text_out) if text_out else audio.with_name(f"{audio.stem}.translation.txt")
+    output, flags = _flags(options, output, audio, overwrite=overwrite)
     if tool == ASR_TOOL:
         if "translate" in options:
             msg = "The translate verb already sets --translate"
@@ -89,8 +89,8 @@ def synthesize(
     **options: object,
 ) -> subprocess.CompletedProcess[str]:
     """Speak `text` into `output_path` (default: `speech.wav`) with a TTS adapter."""
-    output = Path(output_path or "speech.wav").resolve()
-    flags = _flags(options, output, None, overwrite=overwrite)
+    output = Path(output_path or "speech.wav")
+    output, flags = _flags(options, output, None, overwrite=overwrite)
     return _run(["tts", tool, "say", f"--text={_literal(text)}", f"--output={_literal(output)}", *flags])
 
 
@@ -161,7 +161,7 @@ def _check_target(output: Path, relative: Path, audio: Path, *, overwrite: bool)
     if target.is_symlink() or (target.exists() and not target.is_file()):
         msg = f"Result is a symlink or not a regular file: {target}"
         raise FileExistsError(msg)
-    _check_output(target, audio, overwrite=overwrite)
+    check_output(target, [audio], overwrite=overwrite)
 
 
 def _staged_files(folder: Path) -> Iterator[Path]:
@@ -186,48 +186,16 @@ def _move(results: Path, output: Path, audio: Path, *, overwrite: bool) -> bool:
         raise ValueError(msg)
     paths = [source.relative_to(results) for source in _staged_files(results)] if results.is_dir() else []
     for relative in paths:
-        if audio.exists() and (results / relative).samefile(audio):
-            msg = f"Staged file aliases the input: {relative}"
-            raise ValueError(msg)
+        check_output(results / relative, [audio], overwrite=True)
         _check_target(output, relative, audio, overwrite=overwrite)
     for relative in paths:
         source, target = results / relative, output / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if overwrite:
-            source.replace(target)
-        else:
-            try:
-                target.hardlink_to(source)
-            except OSError as exc:
-                if exc.errno not in (errno.EOPNOTSUPP, errno.EPERM, errno.ENOTSUP):
-                    raise
-                _copy_exclusive(source, target)
-            source.unlink()
+        with atomic_output(target, inputs=[audio, source], overwrite=overwrite) as temp:
+            # A symlink can appear after the batch preflight, and the host follows it.
+            _check_target(output, relative, audio, overwrite=overwrite)
+            shutil.copyfile(source, temp)
+        source.unlink()
     return bool(paths)
-
-
-def _copy_exclusive(source: Path, target: Path) -> None:
-    """On filesystems without hard links, remove only our own incomplete copy."""
-    created = None
-    try:
-        with source.open("rb") as reader, target.open("xb") as writer:
-            created = os.fstat(writer.fileno())
-            shutil.copyfileobj(reader, writer)
-    except BaseException:
-        with suppress(OSError):
-            if created is not None and os.path.samestat(created, target.lstat()):
-                target.unlink()
-        raise
-
-
-def _check_output(output: Path, source: Path | None, *, overwrite: bool) -> None:
-    """Refuse input aliases even when the caller allows replacing other files."""
-    if source and (output == source or (output.exists() and source.exists() and output.samefile(source))):
-        msg = f"Output would replace the input: {output}"
-        raise ValueError(msg)
-    if not overwrite and (output.exists() or output.is_symlink()):
-        msg = f"Output exists: {output} (pass overwrite=True to replace it)"
-        raise FileExistsError(msg)
 
 
 def _options(options: dict[str, object], owned: set[str]) -> list[str]:
@@ -240,11 +208,14 @@ def _options(options: dict[str, object], owned: set[str]) -> list[str]:
     return [f"--{name}={value}" for name, value in options.items()]
 
 
-def _flags(options: dict[str, object], output: Path, source: Path | None, *, overwrite: bool) -> list[str]:
+def _flags(options: dict[str, object], output: Path, source: Path | None, *, overwrite: bool) -> tuple[Path, list[str]]:
     """Check that `output` may be written and render the adapter's flags."""
     flags = _options(options, {"audio", "a", "t"} if source else {"text", "t"})
-    _check_output(output, source, overwrite=overwrite)
-    return [*flags, "--force"] if overwrite else flags
+    output = output.parent.resolve() / output.name
+    check_output(output, [source] if source else (), overwrite=overwrite)
+    if overwrite is True:
+        flags.append("--force")
+    return output.resolve(), flags
 
 
 @contextmanager

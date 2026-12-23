@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import fire  # type: ignore[import-untyped]
 import pytest
 
-from twat_speech import audioflexy
+from twat_speech import audioflexy, main
 from twat_speech import __main__ as cli
 
 
@@ -42,9 +42,7 @@ def test_dedicated_help_never_calls_command(
     args.insert(position, "--help")
     name = f"twat-speech-{verb}"
     monkeypatch.setattr(sys, "argv", [name, *args])
-    with pytest.raises(SystemExit) as raised:
-        getattr(cli, f"cmd_{suffix}")()
-    assert raised.value.code == 0
+    getattr(cli, f"cmd_{suffix}")()
     captured = capsys.readouterr()
     assert f"SYNOPSIS\n    {name}" in captured.out + captured.err
 
@@ -54,7 +52,7 @@ def test_dedicated_help_never_calls_command(
     "args",
     [
         ["--help", "in.srt", "existing.srt", "--overwrite"],
-        ["in.srt", "existing.srt", "--overwrite", "--", "--help"],
+        ["in.srt", "existing.srt", "--overwrite", "--help"],
     ],
 )
 def test_repair_help_preserves_existing_output(
@@ -65,9 +63,7 @@ def test_repair_help_preserves_existing_output(
     Path("existing.srt").write_text("keep")
     command = ["twat-speech-repair-srt"] if dedicated else ["twat-speech", "repair-srt"]
     monkeypatch.setattr(sys, "argv", [*command, *args])
-    with pytest.raises(SystemExit) as raised:
-        (cli.cmd_repair_srt if dedicated else cli.main)()
-    assert raised.value.code == 0
+    (cli.cmd_repair_srt if dedicated else main)()
     assert Path("existing.srt").read_text() == "keep"
 
 
@@ -129,8 +125,7 @@ def test_cli_when_boolean_is_invalid_then_it_is_rejected_before_adapter(
     fake = Mock(return_value=subprocess.CompletedProcess([], 0))
     monkeypatch.setattr(audioflexy, function, fake)
     code = _main(monkeypatch, verb, *args, f"--{option}=sometimes")
-    assert code != 0
-    assert "true or false" in str(code).lower()
+    assert code == 2
     fake.assert_not_called()
 
 
@@ -184,8 +179,20 @@ def test_cli_repair_when_boolean_is_invalid_then_output_is_not_created(
     output = tmp_path / "output.srt"
     source.write_text("1\n00:00:01,000 --> 00:00:02,000\nnew\n")
     code = _main(monkeypatch, "repair-srt", str(source), str(output), "--overwrite=sometimes")
-    assert "true or false" in str(code).lower()
+    assert code == 2
     assert not output.exists()
+
+
+def test_repair_when_publication_fails_then_existing_file_is_intact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, output = tmp_path / "in.srt", tmp_path / "out.srt"
+    source.write_text("1\n0:00:01.2 --> 0:00:02.3\nHi\n")
+    output.write_text("keep")
+    monkeypatch.setattr(os, "replace", Mock(side_effect=PermissionError))
+    assert _main(monkeypatch, "repair-srt", str(source), str(output), "--overwrite") == 1
+    assert output.read_text() == "keep"
+    assert set(tmp_path.iterdir()) == {source, output}
 
 
 def test_cli_repair_when_output_is_hard_link_to_input_then_refused(
@@ -231,7 +238,7 @@ def _say(text: str, output: str, force: bool = False) -> tuple[str, str, bool]:
 def test_cli_when_fire_accepts_aliases_then_wrapper_blocks_them(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
     args = ["--text=hi", "--output=safe.wav", "--o=other.wav", "--f=True"]
     assert fire.Fire(_say, command=args) == ("hi", "other.wav", True)
-    assert "option" in str(_main(monkeypatch, "tts", "hi", "safe.wav", "--o=other.wav", "--f=True"))
+    assert _main(monkeypatch, "tts", "hi", "safe.wav", "--o=other.wav", "--f=True") == 2
     assert calls() == []
 
 
@@ -281,8 +288,8 @@ def test_tts_after_separator_speaks_leading_dash(
     assert args[7:] == (["--voice=af_heart"] if "--voice" in options else [])
 
 
-def test_tts_when_text_precedes_fire_flags_then_text_stays_text(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_tts_when_output_follows_separator_then_it_is_literal(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = Mock(return_value=subprocess.CompletedProcess([], 0))
     monkeypatch.setattr(audioflexy, "synthesize", fake)
     assert _main(monkeypatch, "tts", "hello", "--", "--verbose") == 0
-    assert fake.call_args.args == ("hello", None)
+    assert fake.call_args.args == ("hello", "--verbose")

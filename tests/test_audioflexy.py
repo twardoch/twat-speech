@@ -181,8 +181,15 @@ def test_diarize_when_result_name_is_a_directory_then_refused(calls: Calls) -> N
 def test_verb_when_reserved_option_or_output_is_input_then_value_error(calls: Calls) -> None:
     with pytest.raises(ValueError, match="force"):
         transcribe("a.wav", force=True)
-    with pytest.raises(ValueError, match="replace the input"):
+    with pytest.raises(ValueError, match="input"):
         transcribe("a.wav", text_out="a.wav", overwrite=True)
+    assert calls() == []
+
+
+def test_synthesize_when_output_is_dangling_symlink_then_refused(calls: Calls) -> None:
+    Path("speech.wav").symlink_to("missing.wav")
+    with pytest.raises(FileExistsError):
+        synthesize("hi")
     assert calls() == []
 
 
@@ -265,7 +272,7 @@ def test_cli_when_child_fails_then_exit_status_and_argv(
 def test_cli_restore_when_given_flags_then_forwarded_untouched(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_EXIT", "3")
     flags = ["--target_lufs=-16", "--suffix", "1,2", "-o", "out.wav"]
-    assert _cli("restore", "fresh/../in.wav", *flags).returncode == 3
+    assert _cli("restore", "fresh/../in.wav", "--", *flags).returncode == 3
     ((name, args, _),) = calls()
     assert (name, args) == ("vexy-speakup", ["run", str(Path.cwd() / "in.wav"), *flags])
 
