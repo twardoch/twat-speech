@@ -132,8 +132,18 @@ diarize(audio_path, output_dir=None, *, tool="diarize-native", overwrite=False, 
 restore(input_path, *args)
 ```
 
-Each returns a `subprocess.CompletedProcess`; a non-zero exit is in `.returncode`, not raised.
-`options` become `--name=value` flags for the adapter. They raise `FileExistsError` when the
-output exists and `overwrite` is false (for `diarize`: a result file in `output_dir`), and `ValueError` for the options `force`, `output` or
-`text_out`, or an output equal to the input. `restore` forwards `args` to `vexy-speakup run`,
-which decides its own output and overwrite behaviour.
+Each verb returns a `subprocess.CompletedProcess`. Check `.returncode` for a child failure.
+
+For the four audioflexy verbs, extra options become `--name=value` flags.
+A flag that could override a wrapper argument raises `ValueError`, including
+Fire shortcuts such as `o` for `output` and `f` for `force`. An existing output
+raises `FileExistsError` unless `overwrite=True`. An output that aliases the
+input, including a hard link, is refused even with overwrite enabled.
+
+`diarize` checks the native adapter's `report.json`, `native.json` and `engine.log`
+before running it. It then checks all staged entries and destination paths before
+moving any files. Symlinks are refused. On a late conflict or a failed move, the
+error includes the absolute staging path. Files already moved stay in place.
+
+`restore` forwards `args` to `vexy-speakup run`, which controls its own output
+and accepts `--force` to replace an existing file.

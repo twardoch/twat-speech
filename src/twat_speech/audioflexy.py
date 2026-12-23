@@ -9,17 +9,26 @@ the `twat-speech` CLI and the package API. A non-zero exit is returned in
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from fire.parser import DefaultParseValue  # type: ignore[import-untyped]
+
 ASR_TOOL = "asr-whispercpp"
 TTS_TOOL = "tts-kokoro-fp16-onnx"
 DIARIZE_TOOL = "diarize-native"
-# Set by the functions themselves; accepting them as options would skip the overwrite check.
-RESERVED = frozenset({"force", "output", "text_out"})
+# Fire also accepts the first letter of an argument as its flag.
+RESERVED = frozenset({"force", "output", "text_out", "f", "o"})
+
+
+def _literal(value: str | Path) -> str:
+    """Keep the adapter's Fire parser from changing speech or a checked path."""
+    raw = str(value)
+    return raw if DefaultParseValue(raw) == raw else repr(raw)
 
 
 def transcribe(
@@ -39,7 +48,7 @@ def transcribe(
     output = Path(text_out) if text_out else audio.with_suffix(".txt")
     flags = _flags(options, output, audio, overwrite=overwrite)
     with _input(audio, preprocess=preprocess) as source:
-        return _run(["asr", tool, "transcribe", str(source), f"--text_out={output}", *flags])
+        return _run(["asr", tool, "transcribe", _literal(source), f"--text_out={_literal(output)}", *flags])
 
 
 def translate(
@@ -57,10 +66,13 @@ def translate(
     """
     audio = Path(audio_path)
     output = Path(text_out) if text_out else audio.with_name(f"{audio.stem}.translation.txt")
-    if tool == ASR_TOOL:
-        options = {"translate": True, **options}
     flags = _flags(options, output, audio, overwrite=overwrite)
-    return _run(["asr", tool, "transcribe", str(audio), f"--text_out={output}", *flags])
+    if tool == ASR_TOOL:
+        if "translate" in options:
+            msg = "The translate verb already sets --translate"
+            raise ValueError(msg)
+        flags.insert(0, "--translate=True")
+    return _run(["asr", tool, "transcribe", _literal(audio), f"--text_out={_literal(output)}", *flags])
 
 
 def synthesize(
@@ -74,7 +86,7 @@ def synthesize(
     """Speak `text` into `output_path` (default: `speech.wav`) with a TTS adapter."""
     output = Path(output_path or "speech.wav")
     flags = _flags(options, output, None, overwrite=overwrite)
-    return _run(["tts", tool, "say", f"--text={text}", f"--output={output}", *flags])
+    return _run(["tts", tool, "say", f"--text={_literal(text)}", f"--output={_literal(output)}", *flags])
 
 
 def diarize(
@@ -93,19 +105,28 @@ def diarize(
     """
     audio = Path(audio_path)
     output = Path(output_dir) if output_dir else audio.with_name(f"{audio.stem}-speakers")
-    if output.exists() and not output.is_dir():
-        msg = f"Output is not a directory: {output}"
-        raise FileExistsError(msg)
-    # Every adapter writes report.json, so a repeated run is refused before the work.
-    flags = _flags(options, output / "report.json", audio, overwrite=overwrite)
+    names = ("report.json", "native.json", "engine.log") if tool == DIARIZE_TOOL else ("report.json",)
+    for name in names:
+        _check_target(output, Path(name), audio, overwrite=overwrite)
+    flags = _options(options, {"audio", "a"})
     parent = output.resolve().parent
     parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".twat-speech-", dir=parent) as folder:
-        results = Path(folder) / "results"
-        done = _run(["asr", tool, "run", str(audio), str(results), *[f for f in flags if f != "--force"]])
+    folder = Path(tempfile.mkdtemp(prefix=".twat-speech-", dir=parent))
+    results = folder / "results"
+    keep = False
+    try:
+        done = _run(["asr", tool, "run", _literal(audio), str(results), *flags])
         if done.returncode == 0:
-            _move(results, output, audio, overwrite=overwrite)
-    return done
+            try:
+                _move(results, output, audio, overwrite=overwrite)
+            except (OSError, ValueError) as exc:
+                keep = True
+                msg = f"{exc}. Remaining results: {results}"
+                raise type(exc)(msg) from exc
+        return done
+    finally:
+        if not keep:
+            shutil.rmtree(folder)
 
 
 def restore(input_path: str | Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -115,34 +136,86 @@ def restore(input_path: str | Path, *args: str) -> subprocess.CompletedProcess[s
     return run_speakup([str(input_path), *args])
 
 
+def _check_target(output: Path, relative: Path, audio: Path, *, overwrite: bool) -> None:
+    """Check every component from the output directory down to a planned file."""
+    for parent in reversed(relative.parents):
+        directory = output / parent
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            msg = f"Output directory is a symlink or not a directory: {directory}"
+            raise FileExistsError(msg)
+    target = output / relative
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        msg = f"Result is a symlink or not a regular file: {target}"
+        raise FileExistsError(msg)
+    _check_output(target, audio, overwrite=overwrite)
+
+
+def _staged_files(folder: Path) -> Iterator[Path]:
+    """Use iterdir so a failed scan cannot silently omit results before cleanup."""
+    for entry in sorted(folder.iterdir()):
+        if entry.is_symlink():
+            msg = f"Staged entry is a symlink: {entry}"
+            raise ValueError(msg)
+        if entry.is_dir():
+            yield from _staged_files(entry)
+        elif entry.is_file():
+            yield entry
+        else:
+            msg = f"Invalid staged entry: {entry}"
+            raise ValueError(msg)
+
+
 def _move(results: Path, output: Path, audio: Path, *, overwrite: bool) -> None:
-    """Move the files of `results` into `output`; check every target before the first move."""
-    moves = [(f, output / f.relative_to(results)) for f in sorted(results.rglob("*")) if not f.is_dir()]
-    if not moves:
+    """Validate all staged entries and targets before publishing the first file."""
+    if results.is_symlink():
+        msg = f"Staging directory is a symlink: {results}"
+        raise ValueError(msg)
+    paths = [source.relative_to(results) for source in _staged_files(results)] if results.is_dir() else []
+    if not paths:
         msg = "The diarization adapter succeeded but wrote no files"
         raise RuntimeError(msg)
-    for _, target in moves:
-        blocked = target.is_dir() or any(p.is_file() for p in target.parents)
-        if blocked or (target.exists() and not overwrite) or target.resolve() == audio.resolve():
-            msg = f"Will not replace {target}; results discarded"
-            raise FileExistsError(msg)
-    for source, target in moves:
+    for relative in paths:
+        if audio.exists() and (results / relative).samefile(audio):
+            msg = f"Staged file aliases the input: {relative}"
+            raise ValueError(msg)
+        _check_target(output, relative, audio, overwrite=overwrite)
+    for relative in paths:
+        source, target = results / relative, output / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        source.replace(target)
+        if overwrite:
+            source.replace(target)
+        else:
+            # Linking creates the destination exclusively, even after a preflight race.
+            target.hardlink_to(source)
+            source.unlink()
+
+
+def _check_output(output: Path, source: Path | None, *, overwrite: bool) -> None:
+    """Refuse input aliases even when the caller allows replacing other files."""
+    if source and (
+        output.resolve() == source.resolve() or (output.exists() and source.exists() and output.samefile(source))
+    ):
+        msg = f"Output would replace the input: {output}"
+        raise ValueError(msg)
+    if not overwrite and (output.exists() or output.is_symlink()):
+        msg = f"Output exists: {output} (pass overwrite=True to replace it)"
+        raise FileExistsError(msg)
+
+
+def _options(options: dict[str, object], owned: set[str]) -> list[str]:
+    """Reject Fire aliases for arguments already supplied by the wrapper."""
+    reserved = RESERVED | owned
+    for name in options:
+        if name.startswith("-") or "=" in name or name.replace("-", "_") in reserved:
+            msg = f"Do not pass adapter option {name!r} directly"
+            raise ValueError(msg)
+    return [f"--{name}={value}" for name, value in options.items()]
 
 
 def _flags(options: dict[str, object], output: Path, source: Path | None, *, overwrite: bool) -> list[str]:
     """Check that `output` may be written and render the adapter's flags."""
-    if reserved := sorted(RESERVED & options.keys()):
-        msg = f"Do not pass {', '.join(reserved)}; use the output argument and overwrite=True"
-        raise ValueError(msg)
-    if source and output.resolve() == source.resolve():
-        msg = f"Output would replace the input: {output}"
-        raise ValueError(msg)
-    if output.exists() and not overwrite:
-        msg = f"Output exists: {output} (pass overwrite=True to replace it)"
-        raise FileExistsError(msg)
-    flags = [f"--{name}={value}" for name, value in options.items()]
+    flags = _options(options, {"audio", "a", "t"} if source else {"text", "t"})
+    _check_output(output, source, overwrite=overwrite)
     return [*flags, "--force"] if overwrite else flags
 
 

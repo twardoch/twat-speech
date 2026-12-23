@@ -7,9 +7,25 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, TypeVar
 
-import fire
+import fire  # type: ignore[import-untyped]
+
+# Fire adds parser metadata without changing the decorated function's signature.
+_F = TypeVar("_F")
+_parse: Callable[..., Callable[[_F], _F]] = fire.decorators.SetParseFns
+
+
+def _parse_bool(value: str) -> bool:
+    """Parse Fire boolean values without accepting truthy strings."""
+    match value.casefold():
+        case "true":
+            return True
+        case "false":
+            return False
+        case _:
+            msg = f"Expected true or false, got {value!r}"
+            raise ValueError(msg)
 
 
 def _exit_with(run: Callable[[], subprocess.CompletedProcess[str]]) -> NoReturn:
@@ -28,6 +44,7 @@ def _version() -> str:
     return __version__
 
 
+@_parse(audio_path=str, tool=str, text_out=str, preprocess=_parse_bool, overwrite=_parse_bool)
 def _transcribe(
     audio_path: str,
     *,
@@ -52,6 +69,7 @@ def _transcribe(
     )
 
 
+@_parse(audio_path=str, tool=str, text_out=str, overwrite=_parse_bool)
 def _translate(
     audio_path: str,
     *,
@@ -74,6 +92,7 @@ def _translate(
     )
 
 
+@_parse(text=str, output_path=str, tool=str, overwrite=_parse_bool)
 def _tts(
     text: str,
     output_path: str | None = None,
@@ -92,6 +111,7 @@ def _tts(
     )
 
 
+@_parse(audio_path=str, output_dir=str, tool=str, overwrite=_parse_bool)
 def _diarize(
     audio_path: str,
     output_dir: str | None = None,
@@ -117,18 +137,23 @@ def _restore(input_path: str, *args: str) -> None:
     _exit_with(lambda: audioflexy.restore(input_path, *args))
 
 
+@_parse(input_path=str, output_path=str, overwrite=_parse_bool)
 def _repair_srt(input_path: str, output_path: str | None = None, *, overwrite: bool = False) -> object:
     """Repair and normalize an SRT subtitle file."""
+    from twat_speech.audioflexy import _check_output  # noqa: PLC0415
     from twat_speech.twat_speech import repair_subtitles  # noqa: PLC0415
 
-    repaired = repair_subtitles(Path(input_path).read_text(encoding="utf-8"))
+    source = Path(input_path)
+    repaired = repair_subtitles(source.read_text(encoding="utf-8"))
     if not output_path:
         return repaired
+    output = Path(output_path)
     try:
-        with Path(output_path).open("w" if overwrite else "x", encoding="utf-8") as stream:
+        _check_output(output, source, overwrite=overwrite)
+        with output.open("w" if overwrite else "x", encoding="utf-8") as stream:
             stream.write(repaired)
-    except FileExistsError:
-        sys.exit(f"Output exists: {output_path} (pass --overwrite to replace it)")
+    except (FileExistsError, ValueError) as exc:
+        sys.exit(str(exc))
     return output_path
 
 
@@ -184,7 +209,10 @@ def _fire(component: object, name: str) -> None:
     args = sys.argv[1:]
     if "--" not in args and {"--help", "-h"} & set(args):
         args = [*(a for a in args if a not in ("--help", "-h")), "--", "--help"]
-    fire.Fire(component, command=args, name=name)
+    try:
+        fire.Fire(component, command=args, name=name)
+    except ValueError as exc:
+        sys.exit(str(exc))
 
 
 def main() -> None:
@@ -231,7 +259,7 @@ def cmd_restore() -> None:
 
 def cmd_repair_srt() -> None:
     """Repair and normalize an SRT subtitle file."""
-    fire.Fire(_repair_srt, name="twat-speech-repair-srt")
+    _fire(_repair_srt, "twat-speech-repair-srt")
 
 
 def cmd_dub() -> None:

@@ -18,6 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `twat-audio` is a core dependency; the `audio` extra is gone. Python 3.12 or later.
 - `repair-srt` no longer overwrites an existing output without `--overwrite`.
 
+### Fixed
+
+- Parse `--overwrite` and `--preprocess` as strict, case-insensitive booleans. Reject
+  forwarded adapter options that could override wrapper arguments, including Fire shortcuts.
+- Keep speech text and file paths literal through Fire. Refuse input aliases, including
+  hard links, even when replacing existing outputs.
+- Check native diarization result names before running. Reject staged and destination
+  symlinks, prevent late overwrites and report where to recover remaining results after
+  a collision or failed move.
+- Clarify that `restore` forwards Speakup's `--force`. Verify preprocessing cleanup and
+  original audio bytes on success, resampler failure and child failure.
+
 ### Added
 
 - `translate`, `diarize` and `restore` verbs; `speakup` extra.

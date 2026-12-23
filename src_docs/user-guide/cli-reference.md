@@ -40,11 +40,15 @@ download models.
 - Other flags go to the adapter, e.g. `--lang=pl`, `--package=medium`, `--voice=af_heart`.
   See `vafx tools list` and `vafx tools run asr TOOL --help`.
 - `--preprocess` (transcribe) feeds the adapter a temporary 16 kHz copy.
-- An existing output is refused unless you pass `--overwrite`. `diarize` may write into an
-  existing directory: it refuses result files that are already there, `--overwrite` replaces
-  only those, and other files are never removed.
-- `restore INPUT [ARGS...]` passes everything to `vexy-speakup run` (macOS; install the
-  `speakup` extra).
+- These four verbs refuse existing outputs unless you pass `--overwrite`. Both
+  `--overwrite` and `--preprocess` accept `true` or `false` in any case.
+  Even with overwrite enabled, an output cannot be another name for the input.
+- `diarize` replaces only matching result files. It refuses symlinks in result paths.
+  If publication stops, the error gives the absolute path to the remaining results.
+  Files already moved stay in place.
+- `restore INPUT [ARGS...]` forwards arguments to `vexy-speakup run` on macOS
+  (install the `speakup` extra). Use Speakup's `--force` to replace an existing
+  output. The wrapper's `--overwrite` option does not apply to `restore`.
 - The exit status is the child's (128 + N if a signal ended it).
 
 ```bash
