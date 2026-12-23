@@ -100,7 +100,7 @@ def _diarize(
     overwrite: bool = False,
     **options: object,
 ) -> None:
-    """Find who speaks when; --overwrite replaces the whole output directory."""
+    """Find who speaks when; --overwrite replaces only result files of the same name."""
     from twat_speech import audioflexy  # noqa: PLC0415
 
     _exit_with(

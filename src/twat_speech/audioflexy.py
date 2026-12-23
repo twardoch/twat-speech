@@ -87,12 +87,25 @@ def diarize(
 ) -> subprocess.CompletedProcess[str]:
     """Write speaker turns into `output_dir` (default: `NAME-speakers`).
 
-    With `overwrite=True` the adapter replaces the whole directory.
+    The adapter deletes its destination, so it gets a fresh temporary one; its
+    files are then moved into `output_dir`. Nothing else there is removed, and
+    `overwrite=True` replaces only files with the same names.
     """
     audio = Path(audio_path)
     output = Path(output_dir) if output_dir else audio.with_name(f"{audio.stem}-speakers")
-    flags = _flags(options, output, audio, overwrite=overwrite)
-    return _run(["asr", tool, "run", str(audio), str(output), *flags])
+    if output.exists() and not output.is_dir():
+        msg = f"Output is not a directory: {output}"
+        raise FileExistsError(msg)
+    # Every adapter writes report.json, so a repeated run is refused before the work.
+    flags = _flags(options, output / "report.json", audio, overwrite=overwrite)
+    parent = output.resolve().parent
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".twat-speech-", dir=parent) as folder:
+        results = Path(folder) / "results"
+        done = _run(["asr", tool, "run", str(audio), str(results), *[f for f in flags if f != "--force"]])
+        if done.returncode == 0:
+            _move(results, output, audio, overwrite=overwrite)
+    return done
 
 
 def restore(input_path: str | Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -100,6 +113,22 @@ def restore(input_path: str | Path, *args: str) -> subprocess.CompletedProcess[s
     from twat_audio.vexy import run_speakup  # noqa: PLC0415
 
     return run_speakup([str(input_path), *args])
+
+
+def _move(results: Path, output: Path, audio: Path, *, overwrite: bool) -> None:
+    """Move the files of `results` into `output`; check every target before the first move."""
+    moves = [(f, output / f.relative_to(results)) for f in sorted(results.rglob("*")) if not f.is_dir()]
+    if not moves:
+        msg = "The diarization adapter succeeded but wrote no files"
+        raise RuntimeError(msg)
+    for _, target in moves:
+        blocked = target.is_dir() or any(p.is_file() for p in target.parents)
+        if blocked or (target.exists() and not overwrite) or target.resolve() == audio.resolve():
+            msg = f"Will not replace {target}; results discarded"
+            raise FileExistsError(msg)
+    for source, target in moves:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source.replace(target)
 
 
 def _flags(options: dict[str, object], output: Path, source: Path | None, *, overwrite: bool) -> list[str]:

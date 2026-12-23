@@ -134,6 +134,6 @@ restore(input_path, *args)
 
 Each returns a `subprocess.CompletedProcess`; a non-zero exit is in `.returncode`, not raised.
 `options` become `--name=value` flags for the adapter. They raise `FileExistsError` when the
-output exists and `overwrite` is false, and `ValueError` for the options `force`, `output` or
+output exists and `overwrite` is false (for `diarize`: a result file in `output_dir`), and `ValueError` for the options `force`, `output` or
 `text_out`, or an output equal to the input. `restore` forwards `args` to `vexy-speakup run`,
 which decides its own output and overwrite behaviour.

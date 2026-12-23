@@ -14,12 +14,19 @@ from twat_speech import diarize, restore, synthesize, transcribe, translate
 
 # A shell wrapper, because a shebang cannot hold an interpreter path with spaces.
 WRAPPER = '#!/bin/sh\nexec "{python}" "{fake}" {name} "$@"\n'
-FAKE = """import json, os, sys
+FAKE = """import json, os, shutil, sys
 from pathlib import Path
 name, args = sys.argv[1], sys.argv[2:]
 source = [Path(a) for a in args if a.endswith(".wav") and not a.startswith("--")]
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps([name, args, [p.exists() for p in source]]) + "\\n")
+if name == "vafx" and args[4:5] == ["run"]:
+    # Like the real diarize adapters: destroy the destination, then write it anew.
+    destination = Path(args[6])
+    shutil.rmtree(destination, ignore_errors=True)
+    destination.mkdir(parents=True)
+    for result in ("native.json", "report.json", "engine.log"):
+        (destination / result).write_text("new")
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
 
@@ -79,11 +86,6 @@ def _wav(path: Path) -> Path:
             lambda: synthesize("hi", "o.wav", tool="tts-reverb-mlx", voice="angry_male"),
             "tts tts-reverb-mlx say --text=hi --output=o.wav --voice=angry_male",
         ),
-        (lambda: diarize("a.wav"), "asr diarize-native run a.wav a-speakers"),
-        (
-            lambda: diarize("a.wav", "turns", tool="diarize-mlx", package="x"),
-            "asr diarize-mlx run a.wav turns --package=x",
-        ),
     ],
 )
 def test_verb_when_called_then_exact_argv(calls, run, expected: str) -> None:
@@ -113,7 +115,6 @@ def test_verb_when_child_fails_then_status_returned(calls, monkeypatch: pytest.M
         (lambda **kw: transcribe("a.wav", **kw), "a.txt"),
         (lambda **kw: translate("a.wav", **kw), "a.translation.txt"),
         (lambda **kw: synthesize("hi", **kw), "speech.wav"),
-        (lambda **kw: diarize("a.wav", **kw), "a-speakers"),
     ],
 )
 def test_verb_when_output_exists_then_refused_unless_overwrite(calls, run, output: str) -> None:
@@ -123,6 +124,86 @@ def test_verb_when_output_exists_then_refused_unless_overwrite(calls, run, outpu
     assert calls() == []
     run(overwrite=True)
     assert argv(calls)[-1] == "--force"
+
+
+@pytest.mark.parametrize(
+    ("run", "expected"),
+    [
+        (lambda: diarize("a.wav"), ("diarize-native", "a-speakers", [])),
+        (lambda: diarize("a.wav", "turns", tool="diarize-mlx", package="x"), ("diarize-mlx", "turns", ["--package=x"])),
+    ],
+)
+def test_diarize_when_called_then_temporary_destination_beside_output(
+    calls, tmp_path: Path, run, expected: tuple[str, str, list[str]]
+) -> None:
+    tool, output, flags = expected
+    assert run().returncode == 0
+    args = argv(calls)
+    assert args[:6] == ["tools", "run", "asr", tool, "run", "a.wav"]
+    assert args[7:] == flags
+    destination = Path(args[6])
+    assert destination.parent.parent == tmp_path.resolve() and not destination.parent.exists()
+    assert sorted(p.name for p in Path(output).iterdir()) == ["engine.log", "native.json", "report.json"]
+
+
+def _folder(**files: str) -> Path:
+    folder = Path("turns")
+    folder.mkdir()
+    for name, text in files.items():
+        (folder / name.replace("_", ".")).write_text(text)
+    return folder
+
+
+def _contents(folder: Path) -> dict[str, str]:
+    return {p.name: p.read_text() for p in folder.iterdir()}
+
+
+def _no_leftovers() -> bool:
+    return not list(Path().glob(".twat-speech-*"))
+
+
+def test_diarize_when_output_has_other_files_then_they_are_kept(calls) -> None:
+    folder = _folder(notes_txt="mine")
+    assert diarize("a.wav", folder).returncode == 0
+    assert _contents(folder) == {"notes.txt": "mine", "native.json": "new", "report.json": "new", "engine.log": "new"}
+    assert _no_leftovers()
+
+
+@pytest.mark.parametrize("existing", ["report_json", "native_json"])
+def test_diarize_when_result_name_exists_then_refused_and_untouched(calls, existing: str) -> None:
+    folder = _folder(notes_txt="mine", **{existing: "old"})
+    before = _contents(folder)
+    with pytest.raises(FileExistsError):
+        diarize("a.wav", folder)
+    assert _contents(folder) == before and _no_leftovers()
+    # report.json is written by every adapter, so it is refused before the run.
+    assert len(calls()) == (0 if existing == "report_json" else 1)
+
+
+def test_diarize_when_overwrite_then_only_same_names_replaced(calls) -> None:
+    folder = _folder(notes_txt="mine", report_json="old")
+    assert diarize("a.wav", folder, overwrite=True).returncode == 0
+    assert _contents(folder) == {"notes.txt": "mine", "native.json": "new", "report.json": "new", "engine.log": "new"}
+    assert "--force" not in argv(calls) and _no_leftovers()
+
+
+def test_diarize_when_adapter_fails_then_output_untouched(calls, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_EXIT", "7")
+    folder = _folder(notes_txt="mine", report_json="old")
+    assert diarize("a.wav", folder, overwrite=True).returncode == 7
+    assert _contents(folder) == {"notes.txt": "mine", "report.json": "old"} and _no_leftovers()
+    assert diarize("a.wav", "fresh").returncode == 7
+    assert not Path("fresh").exists()
+
+
+def test_diarize_when_result_name_is_a_directory_then_refused(calls) -> None:
+    folder = _folder()
+    (folder / "native.json").mkdir()
+    (folder / "native.json" / "mine").write_text("mine")
+    with pytest.raises(FileExistsError):
+        diarize("a.wav", folder, overwrite=True)
+    assert (folder / "native.json" / "mine").read_text() == "mine"
+    assert not (folder / "report.json").exists() and _no_leftovers()
 
 
 def test_verb_when_reserved_option_or_output_is_input_then_value_error(calls) -> None:
@@ -150,7 +231,6 @@ def test_transcribe_when_preprocessed_twice_then_temporary_input_removed(calls, 
         (("transcribe", "a.wav", "--lang=en"), "asr asr-whispercpp transcribe a.wav --text_out=a.txt --lang=en"),
         (("translate", "a.wav", "--tool=asr-x"), "asr asr-x transcribe a.wav --text_out=a.translation.txt"),
         (("tts", "123", "o.wav", "--speed=1.5"), "tts tts-kokoro-fp16-onnx say --text=123 --output=o.wav --speed=1.5"),
-        (("diarize", "a.wav", "turns"), "asr diarize-native run a.wav turns"),
     ],
 )
 def test_cli_when_child_fails_then_exit_status_and_argv(
