@@ -161,6 +161,23 @@ def test_cli_when_paths_look_typed_then_wrapper_receives_strings(
     assert (fake.call_args.args, fake.call_args.kwargs.get("text_out"), fake.call_args.kwargs["tool"]) == expected
 
 
+def test_cli_when_diarize_publication_interrupted_then_reports_staged_results(
+    calls: Calls, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    staged: list[Path] = []
+
+    def interrupt(results: Path, *_args: object, **_kwargs: object) -> bool:
+        staged.append(results)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(audioflexy, "_move", interrupt)
+
+    assert _main(monkeypatch, "diarize", "audio.wav", "turns") == 130
+    assert len(calls()) == 1
+    assert f"Remaining results: {staged[0]}" in capsys.readouterr().err
+    assert (staged[0] / "report.json").read_text() == "new"
+
+
 def test_cli_repair_when_overwrite_false_then_existing_output_is_kept(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

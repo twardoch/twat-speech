@@ -95,6 +95,10 @@ download models.
 | `tts TEXT [OUTPUT]` | `tts-kokoro-fp16-onnx` | `speech.wav` |
 | `diarize AUDIO [OUTDIR]` | `diarize-native` | `NAME-speakers/` |
 
+Default names follow the audio path you type. If `work/interview.wav` links to
+`archive/master.wav`, the defaults are `work/interview.txt`,
+`work/interview.translation.txt` and `work/interview-speakers/`.
+
 - Use `--verbose` for launcher tracebacks. Extra long options such as `--lang=pl`,
   `--package=medium` and `--voice=af_heart` go to the adapter.
   See `vafx tools list` and `vafx tools run asr TOOL --help`.
@@ -102,9 +106,11 @@ download models.
 - These four verbs refuse existing outputs unless you pass `--overwrite`. Both
   `--overwrite` and `--preprocess` accept `true` or `false` in any case.
   Even with overwrite enabled, an output cannot be another name for the input.
-- `diarize` replaces only matching result files. It refuses symlinks in result paths.
-  If publication stops, the error gives the absolute path to the remaining results.
-  Files already moved stay in place.
+- `diarize` follows symlinks in the output directory you choose. Each result
+  must resolve to a distinct file inside that directory. If publication stops,
+  the CLI prints the absolute path to the remaining results on stderr. Files
+  already moved stay in place. Pressing Ctrl+C during publication exits with
+  status 130.
 - `restore INPUT -- ARGS...` forwards arguments to `vexy-speakup run` on macOS
   (install the `speakup` extra). Use Speakup's `--force` to replace an existing
   output. The wrapper's `--overwrite` option does not apply to `restore`.

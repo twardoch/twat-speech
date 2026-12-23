@@ -140,10 +140,16 @@ Fire shortcuts such as `o` for `output` and `f` for `force`. An existing output
 raises `FileExistsError` unless `overwrite=True`. An output that aliases the
 input, including a hard link, is refused even with overwrite enabled.
 
-`diarize` checks the native adapter's `report.json`, `native.json` and `engine.log`
-before running it. It then checks all staged entries and destination paths before
-moving any files. Symlinks are refused. On a late conflict or a failed move, the
-error includes the absolute staging path. Files already moved stay in place.
+`transcribe`, `translate` and `diarize` derive default output names from
+`audio_path` before following input symlinks.
+
+`diarize` resolves `output_dir` once, following symlinks. Before starting the
+native adapter, it checks that `report.json`, `native.json` and `engine.log`
+resolve to distinct paths inside it. It checks all destinations again before moving
+any files and rejects symlinks in staged results. If publication fails, the
+exception includes the absolute staging path. On interruption, `diarize` also
+prints that path to stderr and re-raises `KeyboardInterrupt`. Files already
+moved stay in place.
 
 `restore` forwards `args` to `vexy-speakup run`, which controls its own output
 and accepts `--force` to replace an existing file.

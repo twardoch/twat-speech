@@ -63,6 +63,32 @@ def test_verb_when_called_then_exact_argv(calls: Calls, run: Run, expected: str)
 
 
 @pytest.mark.parametrize(
+    ("run", "expected"),
+    [
+        (transcribe, "interview.txt"),
+        (translate, "interview.translation.txt"),
+        (diarize, "interview-speakers"),
+    ],
+)
+def test_default_output_uses_typed_symlink_path(calls: Calls, tmp_path: Path, run: Run, expected: str) -> None:
+    actual = tmp_path / "archive/master.wav"
+    actual.parent.mkdir()
+    actual.write_bytes(b"audio")
+    alias = tmp_path / "work/interview.wav"
+    alias.parent.mkdir()
+    alias.symlink_to(actual)
+
+    assert run(alias).returncode == 0
+    args = argv(calls)
+    assert str(actual) in args
+    output = alias.with_name(expected)
+    if run is diarize:
+        assert output.is_dir()
+    else:
+        assert f"--text_out={output}" in args
+
+
+@pytest.mark.parametrize(
     "run",
     [
         lambda: transcribe("a.wav"),

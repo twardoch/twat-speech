@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Derive transcript, translation and speaker output names from the supplied
+  audio path so symlinked inputs keep their own names and directories.
+- Follow symlinks in the chosen diarization directory. Before starting the
+  adapter, reject planned paths that resolve outside it or to the same destination.
+- Print the staging path to stderr when diarization publication is interrupted.
+  The CLI exits with status 130.
 - `dub` prints the documented JSON array with audio paths as strings.
 - Resolve speech and subtitle paths before checking or forwarding them, including
   paths such as `fresh/../out.txt` where `fresh` does not exist.
@@ -39,9 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   forwarded adapter options that could override wrapper arguments, including Fire shortcuts.
 - Keep speech text and file paths literal through Fire. Refuse input aliases, including
   hard links, even when replacing existing outputs.
-- Check native diarization result names before running. Reject staged and destination
-  symlinks, prevent late overwrites and report where to recover remaining results after
-  a collision or failed move.
+- Reject staged symlinks, prevent late overwrites and report where to recover
+  remaining results after a collision or failed move.
 - Clarify that `restore` forwards Speakup's `--force`. Verify preprocessing cleanup and
   original audio bytes on success, resampler failure and child failure.
 

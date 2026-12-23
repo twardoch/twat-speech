@@ -9,13 +9,16 @@ import shutil
 import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
 from unittest.mock import Mock
 
 import fire  # type: ignore[import-untyped]
 import pytest
 
 from twat_speech import audioflexy
+
+if TYPE_CHECKING:
+    from conftest import Calls
 
 
 def _successful_adapter(
@@ -44,26 +47,76 @@ def _forbid_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(audioflexy, "_run", run)
 
 
-@pytest.mark.parametrize("kind", ["root", "root-dotdot", "destination"])
-def test_diarize_when_destination_contains_symlink_then_refused_before_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+@pytest.mark.parametrize("spelling", ["turns", "turns/fresh/..", "fresh/../turns"])
+def test_diarize_when_output_root_resolves_through_symlink_then_publishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spelling: str
+) -> None:
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"audio")
+    actual = tmp_path / "actual"
+    actual.mkdir()
+    linked = tmp_path / "turns"
+    linked.symlink_to(actual, target_is_directory=True)
+    staged: list[Path] = []
+    _successful_adapter(monkeypatch, _write_report, staged)
+
+    assert audioflexy.diarize(audio, tmp_path / spelling).returncode == 0
+    assert (actual / "report.json").read_bytes() == b"new"
+    assert not staged[0].exists()
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_diarize_when_planned_file_resolves_outside_root_then_refused_before_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exists: bool
 ) -> None:
     audio = tmp_path / "audio.wav"
     audio.write_bytes(b"audio")
     output = tmp_path / "turns"
-    actual = tmp_path / "actual"
-    actual.mkdir()
-    if kind.startswith("root"):
-        output.symlink_to(actual, target_is_directory=True)
-    if kind == "root-dotdot":
-        output = tmp_path / "fresh/../turns"
-    if kind == "destination":
-        output.mkdir()
-        (output / "report.json").symlink_to(tmp_path / "missing.json")
+    output.mkdir()
+    outside = tmp_path / "outside.json"
+    if exists:
+        outside.write_text("outside")
+    (output / "report.json").symlink_to(outside)
     _forbid_adapter(monkeypatch)
 
-    with pytest.raises((FileExistsError, ValueError), match=r"[Ss]ymlink"):
+    with pytest.raises(ValueError, match="outside"):
         audioflexy.diarize(audio, output, overwrite=True)
+
+
+def test_diarize_when_planned_file_link_stays_inside_root_then_publishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "turns"
+    output.mkdir()
+    target = output / "stored-report.json"
+    target.write_text("old")
+    (output / "report.json").symlink_to(target)
+    _successful_adapter(monkeypatch, _write_report, [])
+
+    assert audioflexy.diarize(tmp_path / "audio.wav", output, overwrite=True).returncode == 0
+    assert (output / "report.json").is_symlink()
+    assert target.read_bytes() == b"new"
+
+
+@pytest.mark.parametrize(("tool", "runs"), [(audioflexy.DIARIZE_TOOL, 0), ("diarize-other", 1)])
+@pytest.mark.parametrize("alias", ["symlink", "hardlink"])
+def test_diarize_when_results_resolve_to_same_file_then_refused_before_moving(
+    calls: Calls, tool: str, runs: int, alias: str
+) -> None:
+    output = Path("turns")
+    output.mkdir()
+    target = output / "native.json"
+    target.write_text("old")
+    report = output / "report.json"
+    if alias == "symlink":
+        report.symlink_to(target.resolve())
+    else:
+        report.hardlink_to(target)
+
+    with pytest.raises(ValueError, match="same output"):
+        audioflexy.diarize("audio.wav", output, tool=tool, overwrite=True)
+    assert target.read_text() == "old"
+    assert len(calls()) == runs
 
 
 @pytest.mark.parametrize("late", [False, True])

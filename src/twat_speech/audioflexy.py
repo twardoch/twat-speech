@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -49,8 +50,9 @@ def transcribe(
 
     `preprocess` feeds the adapter a temporary 16 kHz copy made by twat_audio.
     """
-    audio = Path(audio_path).resolve()
+    audio = Path(audio_path)
     output = Path(text_out) if text_out else audio.with_suffix(".txt")
+    audio = audio.resolve()
     output, flags = _flags(options, output, audio, overwrite=overwrite)
     with _input(audio, preprocess=preprocess) as source:
         return _run(["asr", tool, "transcribe", _literal(source), f"--text_out={_literal(output)}", *flags])
@@ -69,8 +71,9 @@ def translate(
     The default adapter translates to English with Whisper. For another adapter
     pass its own options, e.g. `tool="asr-indexecho", target="es"`.
     """
-    audio = Path(audio_path).resolve()
+    audio = Path(audio_path)
     output = Path(text_out) if text_out else audio.with_name(f"{audio.stem}.translation.txt")
+    audio = audio.resolve()
     output, flags = _flags(options, output, audio, overwrite=overwrite)
     if tool == ASR_TOOL:
         if "translate" in options:
@@ -105,16 +108,15 @@ def diarize(
     """Write speaker turns into `output_dir` (default: `NAME-speakers`).
 
     The adapter deletes its destination, so it gets a fresh temporary one; its
-    files are then moved into `output_dir`. Nothing else there is removed, and
-    `overwrite=True` replaces only files with the same names.
+    files are then moved into `output_dir`. Nothing else there is removed.
+    Result paths must resolve to distinct files inside it, even with `overwrite=True`.
     """
-    audio = Path(audio_path).resolve()
+    audio = Path(audio_path)
     output = Path(output_dir) if output_dir else audio.with_name(f"{audio.stem}-speakers")
-    # Keep the final component visible so _check_target can reject a symlink.
-    output = output.resolve() if output.name == ".." else output.parent.resolve() / output.name
+    audio = audio.resolve()
+    output = output.resolve()
     names = ("report.json", "native.json", "engine.log") if tool == DIARIZE_TOOL else ("report.json",)
-    for name in names:
-        _check_target(output, Path(name), audio, overwrite=overwrite)
+    _check_targets(output, map(Path, names), audio, overwrite=overwrite)
     flags = _options(options, {"audio", "a"})
     parent = output.parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -129,6 +131,8 @@ def diarize(
             except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as exc:
                 keep = True
                 recovery = f"Remaining results: {results}"
+                if isinstance(exc, KeyboardInterrupt):
+                    print(recovery, file=sys.stderr)
                 if isinstance(exc, OSError) and len(exc.args) == 2:
                     exc.strerror = f"{exc.strerror}. {recovery}"
                 else:
@@ -150,18 +154,39 @@ def restore(input_path: str | Path, *args: str) -> subprocess.CompletedProcess[s
     return run_speakup([str(Path(input_path).resolve()), *args])
 
 
-def _check_target(output: Path, relative: Path, audio: Path, *, overwrite: bool) -> None:
-    """Check every component from the output directory down to a planned file."""
+def _check_target(output: Path, relative: Path, audio: Path, *, overwrite: bool) -> Path:
+    """Require a planned file to resolve inside the trusted output root."""
     for parent in reversed(relative.parents):
         directory = output / parent
-        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
-            msg = f"Output directory is a symlink or not a directory: {directory}"
+        if (directory.exists() or directory.is_symlink()) and not directory.is_dir():
+            msg = f"Output path component is not a directory: {directory}"
             raise FileExistsError(msg)
     target = output / relative
-    if target.is_symlink() or (target.exists() and not target.is_file()):
-        msg = f"Result is a symlink or not a regular file: {target}"
+    resolved = target.resolve()
+    if not resolved.is_relative_to(output):
+        msg = f"Result resolves outside output directory: {target}"
+        raise ValueError(msg)
+    if target.exists() and not target.is_file():
+        msg = f"Result is not a regular file: {target}"
         raise FileExistsError(msg)
     check_output(target, [audio], overwrite=overwrite)
+    return resolved
+
+
+def _check_targets(output: Path, paths: Iterable[Path], audio: Path, *, overwrite: bool) -> None:
+    """Require every result name to have a distinct valid destination."""
+    targets: set[Path | tuple[int, int]] = set()
+    for relative in paths:
+        target = _check_target(output, relative, audio, overwrite=overwrite)
+        try:
+            info = target.stat()
+            key: Path | tuple[int, int] = (info.st_dev, info.st_ino)
+        except FileNotFoundError:
+            key = target
+        if key in targets:
+            msg = f"Results resolve to the same output file: {target}"
+            raise ValueError(msg)
+        targets.add(key)
 
 
 def _staged_files(folder: Path) -> Iterator[Path]:
@@ -187,12 +212,12 @@ def _move(results: Path, output: Path, audio: Path, *, overwrite: bool) -> bool:
     paths = [source.relative_to(results) for source in _staged_files(results)] if results.is_dir() else []
     for relative in paths:
         check_output(results / relative, [audio], overwrite=True)
-        _check_target(output, relative, audio, overwrite=overwrite)
+    _check_targets(output, paths, audio, overwrite=overwrite)
     for relative in paths:
         source, target = results / relative, output / relative
+        # An earlier publication can replace a later result's parent with a link.
+        _check_target(output, relative, audio, overwrite=overwrite)
         with atomic_output(target, inputs=[audio, source], overwrite=overwrite) as temp:
-            # A symlink can appear after the batch preflight, and the host follows it.
-            _check_target(output, relative, audio, overwrite=overwrite)
             shutil.copyfile(source, temp)
         source.unlink()
     return bool(paths)
